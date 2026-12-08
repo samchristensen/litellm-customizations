@@ -1,0 +1,21 @@
+#!/usr/sbin/nft -f
+# Defense in depth for the LiteLLM host: nothing on this machine (host or Docker
+# containers) may START a connection into the tailnet. Replies to inbound
+# connections from tailnet devices (ct established/related) are allowed.
+# Primary control is the Tailscale policy; this protects against policy mistakes.
+table inet llm_egress
+delete table inet llm_egress
+table inet llm_egress {
+  chain output {
+    type filter hook output priority filter; policy accept;
+    oifname "tailscale0" ct state established,related accept
+    oifname "tailscale0" counter log prefix "llm-egress-drop: " limit rate 6/minute drop
+    oifname "tailscale0" drop
+  }
+  chain forward {
+    type filter hook forward priority filter; policy accept;
+    oifname "tailscale0" ct state established,related accept
+    oifname "tailscale0" counter log prefix "llm-egress-drop-fwd: " limit rate 6/minute drop
+    oifname "tailscale0" drop
+  }
+}

@@ -1,0 +1,12 @@
+[Unit]
+Description=Block outbound tailnet connections from the LiteLLM host
+Before=tailscaled.service docker.service
+Wants=network-pre.target
+After=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/llm-egress.nft
+ExecStop=/usr/sbin/nft delete table inet llm_egress
+[Install]
+WantedBy=multi-user.target
