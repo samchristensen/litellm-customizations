@@ -13,7 +13,7 @@ import json, sys, urllib.request
 CATALOG = "https://opencode.ai/inference/openai/v1/models"
 BASE = "https://opencode.ai/inference"
 KEY = "os.environ/OPENCODE_API_KEY"
-OUT = "models_opencode.yaml"
+OUT = sys.argv[1] if len(sys.argv) > 1 else "models_opencode.yaml"
 M = 1_000_000
 
 def price(node, *path):
@@ -58,9 +58,10 @@ def entry(m):
         if "openai/v1" in json.dumps(api):
             lp |= {"model": f"openai/{mid}", "api_base": f"{BASE}/openai/v1"}
         elif "xai/v1" in json.dumps(api):
-            lp |= {"model": f"xai/{mid}", "api_base": f"{BASE}/xai/v1"}
+            # xAI rejects OpenAI-style "size" (use aspect_ratio/resolution instead)
+            lp |= {"model": f"xai/{mid}", "api_base": f"{BASE}/xai/v1", "additional_drop_params": ["size"]}
         elif "google/v1beta" in json.dumps(api):
-            lp |= {"model": f"gemini/{mid}", "api_base": f"{BASE}/google"}
+            lp |= {"model": f"gemini/{mid}", "api_base": f"{BASE}/google/v1beta"}
         else:
             return None
         info["mode"] = "image_generation"
@@ -74,6 +75,8 @@ def entry(m):
                 if v is not None: info[k] = v / M
     elif t == "transcription":
         lp |= {"model": f"openai/{mid}", "api_base": f"{BASE}/openai/v1"}
+        if mid.startswith("grok"):  # xAI only accepts response_format=json (still returns duration)
+            lp["response_format"] = "json"
         info |= {"mode": "audio_transcription",
                  "input_cost_per_second": (price(cost, "audio", "input", "price") or 0) / 60}
     else:
