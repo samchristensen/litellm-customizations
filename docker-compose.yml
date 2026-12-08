@@ -26,6 +26,8 @@ services:
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./models_opencode.yaml:/app/models_opencode.yaml:ro
+      - ./custom:/app/custom:ro
+      - ./tests:/app/tests:ro
     ports:
       - "4000:4000"
     healthcheck:

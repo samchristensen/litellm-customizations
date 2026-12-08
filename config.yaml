@@ -9,16 +9,6 @@ model_list: []
 #      api_key: os.environ/OPENAI_API_KEY
 
 general_settings:
-  # OpenCode decision models (jev-*, gpt-6-luna-decision, gemini-decision-1) use the
-  # System One API, which LiteLLM can't translate. Expose it as an authenticated
-  # pass-through: clients call POST /opencode/systemone with a LiteLLM virtual key.
-  pass_through_endpoints:
-    - path: "/opencode/systemone"
-      target: "https://opencode.ai/inference/systemone/v1/systemone"
-      headers:
-        Authorization: "Bearer os.environ/OPENCODE_API_KEY"
-      auth: true                 # require a LiteLLM key
-      cost_per_request: 0.0005   # flat estimate; real cost is ~$0.04-0.10 per 1M input tokens
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   store_model_in_db: true
@@ -27,4 +17,8 @@ general_settings:
   maximum_spend_logs_retention_interval: "1d"
 
 litellm_settings:
+  # OpenCode decision models (jev-*, *-decision) as chat models; see custom/opencode_decision.py
+  custom_provider_map:
+    - provider: opencode_decision
+      custom_handler: custom.opencode_decision.handler
   drop_params: true

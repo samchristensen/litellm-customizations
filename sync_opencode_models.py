@@ -4,7 +4,7 @@
 Uses OpenCode's own prices so LiteLLM budgets/spend match what OpenCode bills
 (base prices; long-context overrides, batch/priority multipliers are ignored).
 Free models are skipped: OpenCode only serves them to the OpenCode client.
-Decision models (System One API) are handled by the pass-through in config.yaml.
+Decision models (System One API) are served by the custom provider in custom/opencode_decision.py.
 
 Usage: python3 sync_opencode_models.py && docker compose restart litellm
 """
@@ -79,8 +79,18 @@ def entry(m):
             lp["response_format"] = "json"
         info |= {"mode": "audio_transcription",
                  "input_cost_per_second": (price(cost, "audio", "input", "price") or 0) / 60}
+    elif t == "decision":
+        # custom provider (custom/opencode_decision.py) translating chat <-> System One
+        lp |= {"model": f"opencode_decision/{mid}", "api_base": f"{BASE}/systemone/v1/systemone"}
+        info |= {"mode": "chat", "supports_vision": any(
+            x.startswith("image/") for x in m.get("modalities", {}).get("input", []))}
+        for k, path in {"input_cost_per_token": ("text", "input", "price"),
+                        "output_cost_per_token": ("text", "output", "price"),
+                        "cache_read_input_token_cost": ("text", "input", "cache", "read")}.items():
+            v = price(cost, *path)
+            if v is not None: info[k] = v / M
     else:
-        return None  # decision (pass-through), realtime, video: not routed via model_list
+        return None  # realtime, video: not routed via model_list
     info = {k: v for k, v in info.items() if v is not None}
     return {"model_name": mid, "litellm_params": lp, "model_info": info}
 
