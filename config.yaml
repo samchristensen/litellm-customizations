@@ -9,6 +9,7 @@ general_settings:
   master_key: os.environ/LITELLM_MASTER_KEY
   database_url: os.environ/DATABASE_URL
   store_model_in_db: true
+  disable_env_credential_login: true   # only per-user accounts can log into the UI
   maximum_spend_logs_retention_period: "90d"   # prune request logs older than this
   maximum_spend_logs_retention_interval: "1d"
 
