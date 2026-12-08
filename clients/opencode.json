@@ -1,0 +1,28 @@
+{
+  "$schema": "https://opencode.ai/config.json",
+  "provider": {
+    "litellm": {
+      "npm": "@ai-sdk/openai-compatible",
+      "name": "My LiteLLM",
+      "options": {
+        "baseURL": "http://LITELLM_HOST:4000/v1",
+        "apiKey": "{env:LITELLM_API_KEY}"
+      },
+      "models": {
+        "claude-sonnet-5-5": { "name": "Claude Sonnet 5.5" },
+        "claude-opus-5-5":   { "name": "Claude Opus 5.5" },
+        "gpt-6-sol":         { "name": "GPT 6 Sol" },
+        "gpt-6-luna":        { "name": "GPT 6 Luna" },
+        "gemini-4-carbon":   { "name": "Gemini 4 Carbon" },
+        "glm-5.3":           { "name": "GLM 5.3" },
+        "kimi-k3":           { "name": "Kimi K3" },
+        "qwen3.8-max":       { "name": "Qwen 3.8 Max" }
+      }
+    }
+  },
+  "model": "litellm/claude-sonnet-5-5",
+  "small_model": "litellm/gpt-6-luna",
+  "experimental": {
+    "image_generate": { "model": "litellm/gpt-image-2.5-sunburst" }
+  }
+}
