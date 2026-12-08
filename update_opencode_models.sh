@@ -29,4 +29,5 @@ if ! curl -sf localhost:4000/health/readiness >/dev/null; then
   exit 1
 fi
 rm -f models_opencode.yaml.prev
-git add models_opencode.yaml && git commit -qm "opencode models: +[${added}] -[${removed}]" && log "applied and committed ($new_n models)"
+python3 gen_opencode_client.py >/dev/null || log "client config regen failed"
+git add models_opencode.yaml clients/opencode.json && git commit -qm "opencode models: +[${added}] -[${removed}]" && log "applied and committed ($new_n models)"
