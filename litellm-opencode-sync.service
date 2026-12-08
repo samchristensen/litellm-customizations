@@ -1,0 +1,9 @@
+[Unit]
+Description=Sync OpenCode model catalog into LiteLLM and the chezmoi dotfiles repo
+Requires=docker.service
+After=litellm.service network-online.target
+[Service]
+Type=oneshot
+User=exedev
+ExecStart=-/home/exedev/litellm/update_opencode_models.sh
+ExecStart=/home/exedev/litellm/sync_dotfiles.sh

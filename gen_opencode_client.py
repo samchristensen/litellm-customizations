@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Generate clients/opencode.json (OpenCode CLI provider config) from models_opencode.yaml."""
-import json, pathlib
+import json, pathlib, sys
 BASE_URL = "https://llm.tail0288b2.ts.net/v1"
 root = pathlib.Path(__file__).parent
 models = {}
@@ -26,6 +26,12 @@ cfg = {"$schema": "https://opencode.ai/config.json",
                                 "models": dict(sorted(models.items()))}},
        "model": "litellm/claude-sonnet-5-5", "small_model": "litellm/gpt-6-luna",
        "experimental": {"image_generate": {"model": "litellm/gpt-image-2.5-sunburst"}}}
+# chezmoi data file: `--chezmoi-data PATH` writes {"litellm": {"provider": <litellm provider>}}
+# (consumed by dot_config/opencode/opencode.jsonc.tmpl via {{ .litellm.provider | toPrettyJson }})
+if "--chezmoi-data" in sys.argv:
+    out = pathlib.Path(sys.argv[sys.argv.index("--chezmoi-data") + 1]); out.parent.mkdir(parents=True, exist_ok=True)
+    out.write_text(json.dumps({"litellm": {"provider": cfg["provider"]["litellm"]}}, indent=2) + "\n")
+    print(f"wrote {out}")
 for k in ("model", "small_model"):
     assert cfg[k].split("/", 1)[1] in models, f"{cfg[k]} not in gateway"
 (root / "clients/opencode.json").write_text(json.dumps(cfg, indent=2) + "\n")

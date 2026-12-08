@@ -45,3 +45,11 @@ Question types: `noul` (yes/no probability), `choice` (`criteria` = {label: desc
 - Defense in depth: `llm-egress.nft` (systemd `llm-egress.service`) drops new connections out of `tailscale0` from host and containers.
 - Backup admin path: https://trout-ocarina.exe.xyz:4000/ui (exe.dev login).
 - Check egress is blocked: `timeout 3 bash -c '</dev/tcp/<device-ip>/22' || echo blocked`
+
+## Dotfiles (chezmoi) sync
+`sync_dotfiles.sh` runs right after the daily model sync (second `ExecStart` of `litellm-opencode-sync.service`):
+fetch + reset to `origin/main` of `samchristensen/dotfiles` (chezmoi source `~/.local/share/chezmoi`),
+regenerate `.chezmoidata/litellm.json`, ensure `dot_config/opencode/opencode.jsonc.tmpl` includes
+`"litellm": {{ .litellm.provider | toPrettyJson }}`, validate the render for darwin + linux, commit only if changed,
+push to `main` (retries from fresh origin on a push race), then `chezmoi apply` just `~/.config/opencode/opencode.jsonc`
+here (the local `AGENTS.md` symlink to Shelley's guidance is left alone). Run manually: `./sync_dotfiles.sh`.
