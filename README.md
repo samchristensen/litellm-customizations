@@ -37,3 +37,11 @@ Question types: `noul` (yes/no probability), `choice` (`criteria` = {label: desc
 - Grok image: no `size`; use `aspect_ratio`/`resolution` (size is auto-dropped).
 - Free OpenCode models are excluded (OpenCode serves them only to its own client).
 - Upgrade LiteLLM: bump the tag in `docker-compose.yml`, `sudo systemctl start litellm-backup`, then `docker compose pull && docker compose up -d`.
+
+## Tailnet access
+- URL: **https://llm.tail0288b2.ts.net** (UI at `/ui`, API at `/v1`) via `tailscale serve` (HTTPS 443 -> 127.0.0.1:4000).
+- Node: hostname `llm`, tag `tag:llm`, joined with `--accept-dns=false --accept-routes=false --ssh=false`.
+- Policy: `autogroup:member` and `tag:exe` -> `tag:llm` tcp:443 only; no grants with `tag:llm` as src.
+- Defense in depth: `llm-egress.nft` (systemd `llm-egress.service`) drops new connections out of `tailscale0` from host and containers.
+- Backup admin path: https://trout-ocarina.exe.xyz:4000/ui (exe.dev login).
+- Check egress is blocked: `timeout 3 bash -c '</dev/tcp/<device-ip>/22' || echo blocked`

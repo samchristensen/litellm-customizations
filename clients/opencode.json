@@ -5,7 +5,7 @@
       "npm": "@ai-sdk/openai-compatible",
       "name": "My LiteLLM",
       "options": {
-        "baseURL": "http://LITELLM_HOST:4000/v1",
+        "baseURL": "https://llm.tail0288b2.ts.net/v1",
         "apiKey": "{env:LITELLM_API_KEY}"
       },
       "models": {
