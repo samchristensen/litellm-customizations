@@ -1,24 +1,29 @@
 #!/usr/bin/env python3
 """
-media-shim: the upstream of LiteLLM's video pass-through routes (see config.yaml).
+opencode-shim: the upstream of LiteLLM's OpenCode pass-through routes (config.yaml pass_through_endpoints).
+For OpenCode APIs LiteLLM can't translate natively: video jobs (xAI, OpenRouter formats) and decisions (System One).
 
-    client --(LiteLLM virtual key)--> LiteLLM /opencode/<route>/videos...  [auth: true]
-           --> media-shim:8080/<route>/videos...  --(OPENCODE_API_KEY)--> opencode.ai/inference/<route>/videos...
+    client --(LiteLLM virtual key)--> LiteLLM /opencode/<route>...  [auth: true, per-key allowed_passthrough_routes]
+           --> opencode-shim:8080/<route>...  --(OPENCODE_API_KEY)--> opencode.ai/inference/<route>...
 
 LiteLLM authenticates the caller and enforces key/team budgets, but it can't price a pass-through
 request itself. It records the cost a target reports in the x-litellm-response-cost response header,
-so this shim adds that header:
-  * job created          -> cost 0 (the job id and model are remembered)
-  * job polled, finished -> cost = usage.opencode.list_cost (or usage.cost), once per job; later polls 0
-  * anything else        -> cost 0
-It also names the model in x-litellm-upstream-model so spend logs show which video model ran.
+so this shim adds that header, per route (ROUTES[...]["billing"]):
+  "job"      (videos) job created -> 0 (job id + model remembered); job polled and finished ->
+             usage.opencode.list_cost (or usage.cost), once per job; later polls 0
+  "response" (decisions) every successful response -> its usage.opencode.list_cost (or usage.cost)
+  "none"     (live voice signalling) -> 0; the call's audio minutes are billed upstream only
+It also names the model in x-litellm-upstream-model so spend logs show which model ran.
+
+To add another OpenCode API: add a ROUTES entry here + a pass_through_endpoints entry in config.yaml
++ grant the path to keys (metadata.allowed_passthrough_routes). See CUSTOMIZATIONS.md.
 
 OpenRouter-route results link to opencode.ai (...videos/<id>/content), which needs the OpenCode key.
 Those links are rewritten to PUBLIC_BASE_URL/opencode/openrouter/api/v1/videos/..., i.e. back through
 LiteLLM with the caller's own key; clients that send their key to the provider's own origin (OpenCode,
 the litellm-media MCP server) download them directly.
 
-Only the video routes below are served. Standard library only.
+Only the routes below are served. Standard library only.
 """
 
 from __future__ import annotations
@@ -40,17 +45,21 @@ DB_PATH = os.environ.get("SHIM_DB", "/data/jobs.sqlite3")
 PORT = int(os.environ.get("PORT", "8080"))
 TIMEOUT = 120
 
-# route prefix -> path prefix exposed by LiteLLM (pass-through path)
+# upstream path prefix (under UPSTREAM) -> path LiteLLM exposes it at, and how it is billed
 ROUTES = {
-    "/xai/v1/videos": "/opencode/xai/v1/videos",
-    "/openrouter/api/v1/videos": "/opencode/openrouter/api/v1/videos",
+    "/xai/v1/videos": {"public": "/opencode/xai/v1/videos", "billing": "job"},
+    "/openrouter/api/v1/videos": {"public": "/opencode/openrouter/api/v1/videos", "billing": "job"},
+    "/systemone/v1/systemone": {"public": "/opencode/systemone/v1/systemone", "billing": "response"},
+    # live voice: WebRTC signalling only (SDP offer -> answer); audio then flows client <-> OpenCode directly,
+    # and its per-minute cost is only known upstream, so it is logged at $0 (not covered by LiteLLM budgets)
+    "/openai/v1/live/sessions": {"public": "/opencode/openai/v1/live/sessions", "billing": "none"},
 }
 FINISHED = {"done", "completed"}
 HOP_BY_HOP = {"connection", "keep-alive", "proxy-authenticate", "proxy-authorization", "te", "trailers",
               "transfer-encoding", "upgrade", "host", "content-length", "authorization", "x-api-key",
               "x-goog-api-key", "accept-encoding"}
 
-log = logging.getLogger("media-shim")
+log = logging.getLogger("opencode-shim")
 
 
 class Jobs:
@@ -102,7 +111,7 @@ def job_cost(body: dict) -> float | None:
 
 def rewrite_urls(body: dict, prefix: str) -> dict:
     upstream_prefix = UPSTREAM + prefix
-    public_prefix = PUBLIC_BASE_URL + ROUTES[prefix]
+    public_prefix = PUBLIC_BASE_URL + ROUTES[prefix]["public"]
     urls = body.get("unsigned_urls")
     if isinstance(urls, list):
         body["unsigned_urls"] = [u.replace(upstream_prefix, public_prefix, 1) if isinstance(u, str) else u for u in urls]
@@ -139,7 +148,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def forward(self) -> None:
         route = split_route(self.path)
         if route is None:
-            return self.error(404, "media-shim serves only the video routes")
+            return self.error(404, "opencode-shim serves only its configured routes")
         prefix, rest = route
         length = int(self.headers.get("content-length") or 0)
         req_body = self.rfile.read(length) if length else b""
@@ -193,7 +202,26 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def account(self, prefix: str, rest: str, req_body: bytes, body: dict, out_headers: dict) -> dict:
         model = None
-        if self.command == "POST":  # job created
+        if ROUTES[prefix]["billing"] == "none":
+            try:
+                req = json.loads(req_body or b"{}")
+                model = (req.get("session") or {}).get("model") or req.get("model")
+            except (ValueError, AttributeError):
+                pass
+        elif ROUTES[prefix]["billing"] == "response":  # every answer carries its own cost
+            try:
+                model = json.loads(req_body or b"{}").get("model")
+            except ValueError:
+                pass
+            model = body.get("model") or model
+            cost = job_cost(body)
+            if cost is not None:
+                out_headers["x-litellm-response-cost"] = repr(cost)
+            usage = body.get("usage") or {}
+            tokens = sum(v for v in (usage.get("input_tokens"), usage.get("output_tokens")) if isinstance(v, int))
+            if tokens:
+                out_headers["x-litellm-total-tokens"] = str(tokens)
+        elif self.command == "POST":  # job created
             try:
                 model = json.loads(req_body or b"{}").get("model")
             except ValueError:
@@ -221,7 +249,7 @@ def main() -> None:
         raise SystemExit("OPENCODE_API_KEY is not set")
     Handler.jobs = Jobs(DB_PATH)
     server = http.server.ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    log.info("media-shim on :%s -> %s (public %s)", PORT, UPSTREAM, PUBLIC_BASE_URL)
+    log.info("opencode-shim on :%s -> %s (public %s)", PORT, UPSTREAM, PUBLIC_BASE_URL)
     server.serve_forever()
 
 

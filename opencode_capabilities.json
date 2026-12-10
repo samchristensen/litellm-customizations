@@ -210,5 +210,179 @@
    "package": "@opencode/ai/providers/openrouter/videos",
    "price": "$0.1/s (1080p $0.12/s, 4K $0.3/s)"
   }
+ ],
+ "transcription": [
+  {
+   "id": "gpt-transcribe",
+   "description": "High-accuracy speech-to-text model for audio files and committed Realtime turns",
+   "input": [
+    "text",
+    "audio/flac",
+    "audio/mpeg",
+    "audio/mp4",
+    "audio/ogg",
+    "audio/wav",
+    "audio/webm",
+    "audio/pcm",
+    "audio/pcmu",
+    "audio/pcma"
+   ],
+   "output": [
+    "text"
+   ],
+   "price": "$0.0045/min of audio"
+  },
+  {
+   "id": "grok-voice-transcribe-2.0",
+   "description": "Speech-to-text model with word-level timestamps, speaker diarization, multichannel audio, and streaming",
+   "input": [
+    "audio/wav",
+    "audio/mpeg",
+    "audio/ogg",
+    "audio/flac",
+    "audio/aac",
+    "audio/mp4"
+   ],
+   "output": [
+    "text"
+   ],
+   "price": "$0.0016667/min of audio"
+  }
+ ],
+ "decision": [
+  {
+   "id": "gemini-decision-1",
+   "description": "Google's decision model that returns calibrated probabilities for typed yes/no, choice and score questions about text, images, audio, video and PDFs",
+   "input": [
+    "text",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "image/gif",
+    "image/bmp",
+    "image/tiff",
+    "audio/wav",
+    "audio/mp3",
+    "audio/mpeg",
+    "audio/aiff",
+    "audio/aac",
+    "audio/ogg",
+    "audio/flac",
+    "audio/m4a",
+    "audio/opus",
+    "audio/webm",
+    "audio/l16",
+    "audio/alaw",
+    "audio/mulaw",
+    "video/mp4",
+    "video/mpeg",
+    "video/mov",
+    "video/avi",
+    "video/webm",
+    "video/wmv",
+    "video/x-flv",
+    "video/3gpp",
+    "application/pdf"
+   ],
+   "output": [
+    "decision"
+   ],
+   "gateway_path": "/opencode/systemone/v1",
+   "package": "@opencode/ai/providers/opencode/decisions",
+   "context": 262144,
+   "price": "$0.1/M input tokens"
+  },
+  {
+   "id": "gpt-6-luna-decision",
+   "description": "GPT-6 Luna on OpenAI's Decisions API, returning typed yes/no, choice and score answers about text and images",
+   "input": [
+    "text",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/gif"
+   ],
+   "output": [
+    "decision"
+   ],
+   "gateway_path": "/opencode/systemone/v1",
+   "package": "@opencode/ai/providers/opencode/decisions",
+   "context": 1050000,
+   "price": "$0.1/M input tokens"
+  },
+  {
+   "id": "jev-1.13",
+   "description": "System One model for fast, typed probabilistic decisions over text or structured state",
+   "input": [
+    "text",
+    "image/png",
+    "image/jpeg"
+   ],
+   "output": [
+    "decision"
+   ],
+   "gateway_path": "/opencode/systemone/v1",
+   "package": "@opencode/ai/providers/opencode/decisions",
+   "context": 64000,
+   "price": "$0.042/M input tokens"
+  },
+  {
+   "id": "jev-1.14",
+   "description": "System One model for fast, typed probabilistic decisions over text or structured state",
+   "input": [
+    "text",
+    "image/png",
+    "image/jpeg"
+   ],
+   "output": [
+    "decision"
+   ],
+   "gateway_path": "/opencode/systemone/v1",
+   "package": "@opencode/ai/providers/opencode/decisions",
+   "context": 64000,
+   "price": "$0.042/M input tokens"
+  }
+ ],
+ "realtime": [
+  {
+   "id": "gpt-live-1",
+   "description": "Full-duplex voice model for natural conversations that delegates reasoning and tools to a backend agent",
+   "input": [
+    "text",
+    "audio/pcm",
+    "audio/pcmu",
+    "audio/pcma"
+   ],
+   "output": [
+    "text",
+    "audio/pcm",
+    "audio/pcmu",
+    "audio/pcma"
+   ],
+   "gateway_path": "/opencode/openai/v1",
+   "transport": "webrtc",
+   "price": "$0.05/min of audio input"
+  },
+  {
+   "id": "gpt-live-1.1",
+   "description": "Full-duplex voice model for multilingual conversations, with more accurate transcription and steadier accents than GPT-Live 1",
+   "input": [
+    "text",
+    "audio/pcm",
+    "audio/pcmu",
+    "audio/pcma"
+   ],
+   "output": [
+    "text",
+    "audio/pcm",
+    "audio/pcmu",
+    "audio/pcma"
+   ],
+   "gateway_path": "/opencode/openai/v1",
+   "transport": "webrtc",
+   "price": "$0.05/min of audio input"
+  }
  ]
 }

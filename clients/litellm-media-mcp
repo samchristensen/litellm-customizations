@@ -1,8 +1,10 @@
 #!/usr/bin/env python3
 """
-litellm-media-mcp: MCP server giving any agent image and video generation through the LiteLLM gateway.
+litellm-media-mcp: MCP server giving any agent the gateway's non-chat models: image and video generation,
+audio transcription and decision models (classification with probabilities).
 
-Tools: generate_image, generate_video, get_video_job, list_media_models. Files are saved on this machine.
+Tools: generate_image, generate_video, get_video_job, transcribe_audio, classify, list_media_models.
+Generated files are saved on this machine.
 
   litellm-media-mcp                       stdio transport (Claude Code, Codex, pi, Cursor, Claude Desktop, ...)
   litellm-media-mcp --http 127.0.0.1:8765 Streamable HTTP transport at /mcp (Shelley)
@@ -14,8 +16,9 @@ Config
   gateway  $LITELLM_BASE_URL, else ~/.config/litellm-media/base_url (per machine), else "gateway" in models.json
   outdir   $LITELLM_MEDIA_DIR for relative paths, else the working directory (stdio) / ~/generated-media (http)
 
-Images go through LiteLLM's /v1/images/{generations,edits}; videos through the gateway's video routes
-(/opencode/<route>/...videos), which bill the same LiteLLM key. Source of truth: ~/litellm/clients/ on the
+Images go through LiteLLM's /v1/images/{generations,edits}, transcription through /v1/audio/transcriptions;
+videos and decisions through the gateway's pass-through routes (/opencode/...), which bill the same LiteLLM key
+(the key needs those routes granted: metadata.allowed_passthrough_routes). Source of truth: ~/litellm/clients/ on the
 gateway host (trout-ocarina); synced into the chezmoi dotfiles repo by sync_dotfiles.sh. Python 3.9+, stdlib only.
 """
 from __future__ import annotations
@@ -173,7 +176,7 @@ def multipart(fields: dict, files: list[tuple[str, str, bytes, str]]) -> tuple[b
 def cost_note(h: dict) -> str:
     c = h.get("x-litellm-response-cost")
     try:
-        return f" Cost: ${float(c):.4f}." if c not in (None, "") else ""
+        return f" Cost: ${float(c):.6g}." if c not in (None, "") else ""
     except ValueError:
         return ""
 
@@ -182,11 +185,46 @@ def cost_note(h: dict) -> str:
 
 def tool_list_media_models(args: dict) -> str:
     m = load_models()
-    lines = [f"Gateway: {gateway(m)}", f"Default image model: {m.get('default_image')}", f"Default video model: {m.get('default_video')}", "", "Image models:"]
-    lines += [f"- {x['id']}: {x.get('price', '')}. {x.get('description', '')}".rstrip() for x in m.get("image", [])]
-    lines += ["", "Video models:"]
-    lines += [f"- {x['id']}: {x.get('price', '')}. {x.get('description', '')}".rstrip() for x in m.get("video", [])]
+    lines = [f"Gateway: {gateway(m)}"]
+    for kind in ("image", "video", "transcription", "decision"):
+        lines += ["", f"{kind.capitalize()} models (default: {m.get('default_' + kind)}):"]
+        lines += [f"- {x['id']}: {x.get('price', '')}. {x.get('description', '')}".rstrip() for x in m.get(kind, [])]
     return "\n".join(lines)
+
+
+def tool_transcribe_audio(args: dict) -> str:
+    m = load_models(); gw = gateway(m); key = api_key(m)
+    ref = args.get("audio") or ""
+    if ref.startswith(("http://", "https://")):
+        data = request("GET", ref, None)[2]
+        name = pathlib.Path(urllib.parse.urlsplit(ref).path).name or "audio.mp3"
+    else:
+        p = pathlib.Path(ref).expanduser()
+        if not p.is_file():
+            raise ToolError(f"Audio file not found: {ref}")
+        data, name = p.read_bytes(), p.name
+    model = args.get("model") or m.get("default_transcription") or "gpt-transcribe"
+    fields = {"model": model, "response_format": "json"}
+    for k in ("language", "prompt"):
+        if args.get(k): fields[k] = args[k]
+    body, ctype = multipart(fields, [("file", name, data, mimetypes.guess_type(name)[0] or "application/octet-stream")])
+    _, h, raw = request("POST", f"{gw}/v1/audio/transcriptions", key, body, ctype)
+    text = (json.loads(raw).get("text") or "").strip()
+    if args.get("path"):
+        out = out_path(args["path"], "transcript", ".txt")
+        out.write_text(text + "\n")
+        return f"Saved transcript: {out} ({model}, {len(text)} chars).{cost_note(h)}\n\n{text[:4000]}"
+    return f"Transcript ({model}).{cost_note(h)}\n\n{text}"
+
+
+def tool_classify(args: dict) -> str:
+    m = load_models(); gw = gateway(m); key = api_key(m)
+    text, questions = args.get("input"), args.get("questions")
+    if not text or not isinstance(questions, dict) or not questions:
+        raise ToolError("input and questions are required")
+    model = args.get("model") or m.get("default_decision") or "jev-1.14"
+    resp, h = post_json(f"{gw}/opencode/systemone/v1/systemone", key, {"model": model, "state": text, "questions": questions}, timeout=120)
+    return json.dumps({"model": model, "answers": resp.get("answers", {})}, indent=1) + cost_note(h).replace(" Cost", "\nCost")
 
 
 def tool_generate_image(args: dict) -> str:
@@ -306,6 +344,15 @@ PATH_DOC = ("Where to save the file (absolute, or relative to the working direct
 WAIT_DOC = "How long to wait for the video before returning a job_id to resume with get_video_job (default 100)."
 
 
+def _clean(schema):
+    """Drop empty enums (no models of that kind configured)."""
+    if isinstance(schema, dict):
+        return {k: _clean(v) for k, v in schema.items() if not (k == "enum" and not v)}
+    if isinstance(schema, list):
+        return [_clean(x) for x in schema]
+    return schema
+
+
 def tools() -> list[dict]:
     m = load_models()
     images = [x["id"] for x in m.get("image", [])]
@@ -345,15 +392,39 @@ def tools() -> list[dict]:
              "job_id": {"type": "string"}, "model": {"type": "string", "enum": videos},
              "path": {"type": "string", "description": PATH_DOC},
              "wait_seconds": {"type": "number", "minimum": 0, "description": WAIT_DOC}}}},
+        {"name": "transcribe_audio",
+         "description": ("Transcribe speech in an audio (or video) file to text with a speech-to-text model. "
+                         f"Default model: {m.get('default_transcription')}. Billed per minute of audio."),
+         "inputSchema": {"type": "object", "required": ["audio"], "additionalProperties": False, "properties": {
+             "audio": {"type": "string", "description": "Local path or http(s) URL of the audio (mp3, mp4, m4a, wav, webm, ogg, flac)."},
+             "model": {"type": "string", "enum": [x["id"] for x in m.get("transcription", [])] or None,
+                       "description": "Only set if the user asks for a specific model."},
+             "language": {"type": "string", "description": "Optional ISO-639-1 language hint, e.g. en."},
+             "prompt": {"type": "string", "description": "Optional context: names, jargon or spelling to expect."},
+             "path": {"type": "string", "description": "Also save the transcript to this .txt file."}}}},
+        {"name": "classify",
+         "description": ("Answer questions about a text with a decision model: calibrated probabilities instead of free text. "
+                         "Use it for yes/no checks (urgent? spam? safe?), picking a category, or scoring. Cheap and fast. "
+                         f"Default model: {m.get('default_decision')}."),
+         "inputSchema": {"type": "object", "required": ["input", "questions"], "additionalProperties": False, "properties": {
+             "input": {"type": "string", "description": "The text to judge."},
+             "questions": {"type": "object", "description": (
+                 "Named questions, e.g. {\"urgent\": {\"type\": \"noul\", \"instructions\": \"Is this urgent?\"}, "
+                 "\"topic\": {\"type\": \"choice\", \"instructions\": \"What is it about?\", \"criteria\": {\"billing\": \"payments\", \"bug\": \"defects\"}}, "
+                 "\"severity\": {\"type\": \"score\", \"instructions\": \"How severe?\", \"criteria\": [\"minor\", \"major\", \"critical\"]}}. "
+                 "Types: noul (yes/no probability), choice (criteria = {label: description}), score (criteria = ordered list, low to high).")},
+             "model": {"type": "string", "enum": [x["id"] for x in m.get("decision", [])] or None,
+                       "description": "Only set if the user asks for a specific model."}}}},
         {"name": "list_media_models",
-         "description": "List the image and video models available through the gateway, with prices and defaults.",
+         "description": "List the image, video, transcription and decision models available through the gateway, with prices and defaults.",
          "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
     ]
 
 
 TOOLS = {"generate_image": tool_generate_image, "generate_video": tool_generate_video,
-         "get_video_job": tool_get_video_job, "list_media_models": tool_list_media_models}
-READ_ONLY = {"list_media_models"}
+         "get_video_job": tool_get_video_job, "transcribe_audio": tool_transcribe_audio,
+         "classify": tool_classify, "list_media_models": tool_list_media_models}
+READ_ONLY = {"list_media_models", "classify", "transcribe_audio"}
 
 
 # ---------------------------------------------------------------- MCP (JSON-RPC)
@@ -371,14 +442,15 @@ def handle(msg: dict) -> dict | None:
         return ok({"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
                    "capabilities": {"tools": {"listChanged": False}},
                    "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
-                   "instructions": ("Image and video generation through the user's LiteLLM gateway. When the user asks for "
-                                    "a logo, icon, illustration, photo or other visual, use generate_image rather than "
-                                    "writing SVG or drawing code. Files are saved locally; report the saved path.")})
+                   "instructions": ("Non-chat models through the user's LiteLLM gateway: image and video generation, "
+                                    "speech-to-text, and decision models. When the user asks for a logo, icon, illustration, "
+                                    "photo or other visual, use generate_image rather than writing SVG or drawing code. "
+                                    "Files are saved locally; report the saved path.")})
     if method == "ping":
         return ok({})
     if method == "tools/list":
         out = []
-        for t in tools():
+        for t in _clean(tools()):
             ro = t["name"] in READ_ONLY
             out.append({**t, "annotations": {"readOnlyHint": ro, "destructiveHint": False, "openWorldHint": not ro}})
         return ok({"tools": out})

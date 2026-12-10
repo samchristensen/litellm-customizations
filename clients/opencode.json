@@ -1230,7 +1230,7 @@
   },
   "providers": {
     "litellm-media": {
-      "name": "LiteLLM images",
+      "name": "LiteLLM images + transcription",
       "env": [
         "LITELLM_API_KEY"
       ],
@@ -1258,6 +1258,48 @@
           "name": "grok-imagine-image-2.0",
           "type": "image",
           "package": "@opencode/ai/providers/openai-compatible/images"
+        },
+        "gpt-transcribe": {
+          "name": "gpt-transcribe",
+          "type": "transcription",
+          "package": "@opencode/ai/protocols/openai-transcription"
+        },
+        "grok-voice-transcribe-2.0": {
+          "name": "grok-voice-transcribe-2.0",
+          "type": "transcription",
+          "package": "@opencode/ai/protocols/openai-transcription"
+        }
+      }
+    },
+    "litellm-decisions": {
+      "name": "LiteLLM decisions",
+      "env": [
+        "LITELLM_API_KEY"
+      ],
+      "package": "@opencode/ai/providers/opencode",
+      "settings": {
+        "baseURL": "https://llm.tail0288b2.ts.net/opencode/systemone/v1"
+      },
+      "models": {
+        "gemini-decision-1": {
+          "name": "gemini-decision-1",
+          "type": "decision",
+          "package": "@opencode/ai/providers/opencode/decisions"
+        },
+        "gpt-6-luna-decision": {
+          "name": "gpt-6-luna-decision",
+          "type": "decision",
+          "package": "@opencode/ai/providers/opencode/decisions"
+        },
+        "jev-1.13": {
+          "name": "jev-1.13",
+          "type": "decision",
+          "package": "@opencode/ai/providers/opencode/decisions"
+        },
+        "jev-1.14": {
+          "name": "jev-1.14",
+          "type": "decision",
+          "package": "@opencode/ai/providers/opencode/decisions"
         }
       }
     },

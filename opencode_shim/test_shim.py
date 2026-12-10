@@ -1,5 +1,5 @@
-"""Offline tests for media_shim/shim.py against a fake upstream.
-Run: python3 -m unittest discover -s media_shim -v   (from ~/litellm)
+"""Offline tests for opencode_shim/shim.py against a fake upstream.
+Run: python3 -m unittest discover -s opencode_shim -v   (from ~/litellm)
 """
 import http.server, json, os, sys, tempfile, threading, unittest, urllib.request
 
@@ -24,6 +24,12 @@ class Upstream(http.server.BaseHTTPRequestHandler):
             return self.send_json({"request_id": "x1"})
         if self.path == "/inference/openrouter/api/v1/videos":
             return self.send_json({"id": "or1", "status": "pending"})
+        if self.path == "/inference/openai/v1/live/sessions":
+            return self.send_json({"transport": {"sdp": "v=0 answer"}})
+        if self.path == "/inference/systemone/v1/systemone":
+            return self.send_json({"model": "jev-1.14", "answers": {"u": {"type": "noul", "noul": 0.9}},
+                                   "usage": {"input_tokens": 300, "output_tokens": 50, "cost": 0.00001,
+                                             "opencode": {"list_cost": 0.000014}}})
         self.send_json({"error": "nope"}, 404)
 
     def do_GET(self):
@@ -93,8 +99,21 @@ class Shim(unittest.TestCase):
         st, h, b = call("GET", "/openrouter/api/v1/videos/or1/content?index=0")
         self.assertEqual((st, h["content-type"], len(b), h["x-litellm-response-cost"]), (200, "video/mp4", 4000, "0"))
 
+    def test_decision_billed_per_response(self):
+        for _ in range(2):  # every answer is billed, unlike video jobs
+            st, h, b = call("POST", "/systemone/v1/systemone", {"model": "jev-1.14", "state": "x", "questions": {}})
+            self.assertEqual((st, h["x-litellm-response-cost"], h["x-litellm-upstream-model"]), (200, "1.4e-05", "jev-1.14"))
+            self.assertEqual(h["x-litellm-total-tokens"], "350")
+            self.assertEqual(json.loads(b)["answers"]["u"]["noul"], 0.9)
+
+    def test_live_session_signalling_is_free(self):
+        st, h, b = call("POST", "/openai/v1/live/sessions", {"session": {"model": "gpt-live-1"}, "transport": {"type": "webrtc", "sdp": "v=0 offer"}})
+        self.assertEqual((st, json.loads(b)["transport"]["sdp"], h["x-litellm-response-cost"], h["x-litellm-upstream-model"]),
+                         (200, "v=0 answer", "0", "gpt-live-1"))
+
     def test_other_paths_refused(self):
-        for path in ("/xai/v1/chat/completions", "/openrouter/api/v1/chat/completions", "/xai/v1/videosx"):
+        for path in ("/xai/v1/chat/completions", "/openrouter/api/v1/chat/completions", "/xai/v1/videosx",
+                     "/systemone/v1/other", "/openai/v1/chat/completions", "/openai/v1/realtime/calls"):
             st, h, b = call("POST", path, {"model": "m"})
             self.assertEqual(st, 404, path)
 

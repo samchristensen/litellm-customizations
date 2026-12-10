@@ -4,13 +4,17 @@
 Uses OpenCode's own prices so LiteLLM budgets/spend match what OpenCode bills
 (base prices; long-context overrides, batch/priority multipliers are ignored).
 Free models are skipped: OpenCode only serves them to the OpenCode client.
-Decision models (System One API) are served by the custom provider in custom/opencode_decision.py.
 
-Also writes opencode_media.json (2nd arg): the image models LiteLLM serves and the video models reachable
-through the gateway's video pass-through routes (media_shim/), with prices, for gen_opencode_client.py
-(OpenCode generate_image/generate_video) and the litellm-media MCP server.
+model_list (LiteLLM-native): chat, embedding, image, transcription.
+Not in model_list (LiteLLM can't speak these formats): video, decision and live-voice (realtime) models; they're
+reached via the pass-through routes in config.yaml + opencode_shim/ (CUSTOMIZATIONS.md). OpenCode serves live
+voice only as WebRTC via POST /live/sessions, which LiteLLM's /v1/realtime proxy can't call (upstream 404).
 
-Usage: python3 sync_opencode_models.py [models.yaml] [media.json] && docker compose restart litellm
+Also writes opencode_capabilities.json (2nd arg): the non-chat models clients can use through the gateway
+(image, video, transcription, decision, realtime) with prices and routes, for gen_opencode_client.py
+(OpenCode config) and the litellm-media MCP server.
+
+Usage: python3 sync_opencode_models.py [models.yaml] [capabilities.json] && docker compose restart litellm
 """
 import json, sys, urllib.request
 
@@ -18,7 +22,9 @@ CATALOG = "https://opencode.ai/inference/openai/v1/models"
 BASE = "https://opencode.ai/inference"
 KEY = "os.environ/OPENCODE_API_KEY"
 OUT = sys.argv[1] if len(sys.argv) > 1 else "models_opencode.yaml"
-OUT_MEDIA = sys.argv[2] if len(sys.argv) > 2 else "opencode_media.json"
+OUT_CAPS = sys.argv[2] if len(sys.argv) > 2 else "opencode_capabilities.json"
+DECISION_ROUTE = {"gateway_path": "/opencode/systemone/v1", "package": "@opencode/ai/providers/opencode/decisions"}
+LIVE_ROUTE = {"gateway_path": "/opencode/openai/v1", "transport": "webrtc"}
 # OpenCode video API base -> gateway route (config.yaml pass_through_endpoints) and OpenCode client package
 VIDEO_ROUTES = {
     "/xai/v1": {"route": "xai", "gateway_path": "/opencode/xai/v1", "package": "@opencode/ai/providers/xai/videos"},
@@ -90,18 +96,8 @@ def entry(m):
             lp["response_format"] = "json"
         info |= {"mode": "audio_transcription",
                  "input_cost_per_second": (price(cost, "audio", "input", "price") or 0) / 60}
-    elif t == "decision":
-        # custom provider (custom/opencode_decision.py) translating chat <-> System One
-        lp |= {"model": f"opencode_decision/{mid}", "api_base": f"{BASE}/systemone/v1/systemone"}
-        info |= {"mode": "chat", "supports_vision": any(
-            x.startswith("image/") for x in m.get("modalities", {}).get("input", []))}
-        for k, path in {"input_cost_per_token": ("text", "input", "price"),
-                        "output_cost_per_token": ("text", "output", "price"),
-                        "cache_read_input_token_cost": ("text", "input", "cache", "read")}.items():
-            v = price(cost, *path)
-            if v is not None: info[k] = v / M
     else:
-        return None  # realtime, video: not routed via model_list
+        return None  # video, decision, realtime: pass-through routes (opencode_shim), not model_list
     info = {k: v for k, v in info.items() if v is not None}
     return {"model_name": mid, "litellm_params": lp, "model_info": info}
 
@@ -124,13 +120,25 @@ def price_note(cost, kind):
             extra.append(f"{label} {money(o['price'])}{per}")
     return money(p) + per + (f" ({', '.join(extra)})" if extra else "")
 
-def media_entry(m, served):
-    """Image models LiteLLM serves, and video models with a gateway route; None otherwise."""
+def per_minute(cost, kind="audio"):
+    p = price(cost or {}, kind, "input", "price")
+    return f"${p:g}/min of audio" if p is not None else ""
+
+def capability_entry(m, served):
+    """Non-chat models a client can use through the gateway -> (kind, entry); None otherwise."""
     t, api = m["type"], m.get("api", {})
     info = {"id": m["id"], "description": (m.get("description") or "")[:300],
             "input": m.get("modalities", {}).get("input", []), "output": m.get("modalities", {}).get("output", [])}
     if t == "image" and m["id"] in served:
         return "image", {**info, "price": price_note(m.get("cost"), "image")}
+    if t == "transcription" and m["id"] in served:
+        return "transcription", {**info, "price": per_minute(m.get("cost"))}
+    if t == "realtime" and "live" in api:
+        return "realtime", {**info, **LIVE_ROUTE, "price": per_minute(m.get("cost")) + " input"}
+    if t == "decision":
+        p = price(m.get("cost", {}), "text", "input", "price")
+        return "decision", {**info, **DECISION_ROUTE, "context": m.get("limit", {}).get("context"),
+                            "price": f"${p:g}/M input tokens" if p is not None else ""}
     if t == "video":
         base = (api.get("videos") or {}).get("base_url", "")
         for suffix, r in VIDEO_ROUTES.items():
@@ -152,13 +160,13 @@ def main():
             f.write("  - " + json.dumps(e) + "\n")
     print(f"wrote {len(out)} models to {OUT}; skipped {len(skipped)}: {', '.join(skipped)}", file=sys.stderr)
     served = {e["model_name"] for e in out}
-    media = {"image": [], "video": []}
+    caps = {"image": [], "video": [], "transcription": [], "decision": [], "realtime": []}
     for m in sorted(data, key=lambda m: m["id"]):
-        r = None if is_free(m) else media_entry(m, served)
-        if r: media[r[0]].append(r[1])
-    with open(OUT_MEDIA, "w") as f:
-        json.dump(media, f, indent=1); f.write("\n")
-    print(f"wrote {len(media['image'])} image + {len(media['video'])} video models to {OUT_MEDIA}", file=sys.stderr)
+        r = None if is_free(m) else capability_entry(m, served)
+        if r: caps[r[0]].append(r[1])
+    with open(OUT_CAPS, "w") as f:
+        json.dump(caps, f, indent=1); f.write("\n")
+    print("wrote " + ", ".join(f"{len(v)} {k}" for k, v in caps.items()) + f" models to {OUT_CAPS}", file=sys.stderr)
 
 if __name__ == "__main__":
     main()

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Keep the LiteLLM provider in the chezmoi dotfiles repo in sync with the gateway.
 # Every run: fetch latest origin/main -> regenerate .chezmoidata/litellm.json from
-# models_opencode.yaml + opencode_media.json -> copy the litellm-media MCP server -> make sure the
+# models_opencode.yaml + opencode_capabilities.json -> copy the litellm-media MCP server -> make sure the
 # template includes the generated blocks -> validate -> commit (only if changed) -> push directly to
 # main -> chezmoi apply the managed files locally (+ run_onchange scripts: MCP registration).
 # On a push race (someone pushed in between), start over from the fresh copy (3 tries).

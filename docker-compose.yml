@@ -26,7 +26,7 @@ services:
     volumes:
       - ./config.yaml:/app/config.yaml:ro
       - ./models_opencode.yaml:/app/models_opencode.yaml:ro
-      - ./custom:/app/custom:ro
+      - ./custom:/app/custom:ro        # [CUSTOM] proxy hooks (CUSTOMIZATIONS.md)
       - ./tests:/app/tests:ro
     ports:
       - "4000:4000"
@@ -39,12 +39,13 @@ services:
     depends_on:
       db:
         condition: service_healthy
-      media-shim:
+      opencode-shim:
         condition: service_started
     networks: [backend, frontend]
 
-  media-shim:
-    # Upstream of LiteLLM's video pass-through routes; adds the OpenCode key and reports cost. See media_shim/shim.py
+  opencode-shim:
+    # [CUSTOM] Upstream of LiteLLM's OpenCode pass-through routes (video, decisions); adds the OpenCode key
+    # and reports cost. See CUSTOMIZATIONS.md, opencode_shim/shim.py
     image: python:3.13-alpine
     restart: always
     command: ["python3", "/app/shim.py"]
@@ -52,7 +53,7 @@ services:
       OPENCODE_API_KEY: ${OPENCODE_API_KEY}
       PUBLIC_BASE_URL: https://llm.tail0288b2.ts.net
     volumes:
-      - ./media_shim:/app:ro
+      - ./opencode_shim:/app:ro
       - shimdata:/data          # which video jobs were already charged
     read_only: true
     cap_drop: [ALL]
