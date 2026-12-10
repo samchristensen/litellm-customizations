@@ -7,7 +7,7 @@
 #
 # Steps: 1 pull  2 parity_check.py + unit tests inside the candidate image (internals we rely on still exist)
 #        3 backup (Postgres dump + .env)  4 switch the tag in docker-compose.yml, restart, wait healthy
-#        5 upgrade/smoke_test.py (every customization, live)  6 apply_access.py --check  7 git commit
+#        5 upgrade/smoke_test.py (every customization, live)  6 apply_access.py --check  7 git commit + push
 # On failure after the switch: the old tag is restored and restarted. LiteLLM migrates the DB schema on
 # start; if the old version won't start on the migrated schema, restore the dump printed in step 3:
 #   docker compose exec -T db pg_restore -U "$POSTGRES_USER" -d "$POSTGRES_DB" --clean --if-exists < backups/<dump>
@@ -58,4 +58,4 @@ log "6/7 access grants"
 ./apply_access.py --check || log "WARNING: access grants differ from access.json (run ./apply_access.py)"
 
 log "7/7 commit"
-git add docker-compose.yml && git commit -qm "Upgrade LiteLLM $OLD -> $NEW (parity + smoke tests passed)" && log "done: $NEW live and committed"
+git add docker-compose.yml && git commit -qm "Upgrade LiteLLM $OLD -> $NEW (parity + smoke tests passed)" && log "done: $NEW live and committed" && { git push -q origin HEAD:main 2>/dev/null && log "pushed to litellm-customizations" || log "WARNING: push failed (commit kept locally)"; }

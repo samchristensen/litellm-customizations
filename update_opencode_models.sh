@@ -18,7 +18,7 @@ if ! cmp -s "$NEW_CAPS" opencode_capabilities.json; then
   log "capabilities catalog changed: $(python3 -c 'import json;d=json.load(open("opencode_capabilities.json"));print(", ".join(f"{len(v)} {k}" for k,v in d.items()))')"
   if cmp -s <(tail -n +2 "$NEW") <(tail -n +2 models_opencode.yaml); then
     python3 gen_opencode_client.py >/dev/null || log "client config regen failed"
-    git add opencode_capabilities.json clients/ && git commit -qm "opencode capabilities catalog update" && log "committed media catalog"
+    git add opencode_capabilities.json clients/ && git commit -qm "opencode capabilities catalog update" && log "committed media catalog" && { git push -q origin HEAD:main 2>/dev/null && log "pushed to litellm-customizations" || log "WARNING: push failed (commit kept locally)"; }
     exit 0
   fi
 fi
@@ -41,4 +41,4 @@ if ! curl -sf localhost:4000/health/readiness >/dev/null; then
 fi
 rm -f models_opencode.yaml.prev
 python3 gen_opencode_client.py >/dev/null || log "client config regen failed"
-git add models_opencode.yaml opencode_capabilities.json clients/ && git commit -qm "opencode models: +[${added}] -[${removed}]" && log "applied and committed ($new_n models)"
+git add models_opencode.yaml opencode_capabilities.json clients/ && git commit -qm "opencode models: +[${added}] -[${removed}]" && log "applied and committed ($new_n models)" && { git push -q origin HEAD:main 2>/dev/null && log "pushed to litellm-customizations" || log "WARNING: push failed (commit kept locally)"; }

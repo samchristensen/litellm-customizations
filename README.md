@@ -25,6 +25,9 @@ marked `[CUSTOM]` in code/config). Upgrade with `./upgrade_litellm.sh <tag> [--c
 | `litellm.service` | copy of the systemd unit that starts the stack at boot |
 | `.env` | secrets (not in git): master key, **salt key**, Postgres + OpenCode keys |
 
+Repo: `samchristensen/litellm-customizations` (github.int.exe.xyz). The daily model sync and `upgrade_litellm.sh`
+commit and push automatically; `.env` and `backups/` are git-ignored.
+
 systemd: `litellm.service`, `litellm-backup.timer` (03:30 UTC), `litellm-opencode-sync.timer` (04:15 UTC).
 
 ## What a virtual key can reach
