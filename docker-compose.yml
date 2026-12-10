@@ -39,7 +39,30 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      media-shim:
+        condition: service_started
     networks: [backend, frontend]
+
+  media-shim:
+    # Upstream of LiteLLM's video pass-through routes; adds the OpenCode key and reports cost. See media_shim/shim.py
+    image: python:3.13-alpine
+    restart: always
+    command: ["python3", "/app/shim.py"]
+    environment:
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY}
+      PUBLIC_BASE_URL: https://llm.tail0288b2.ts.net
+    volumes:
+      - ./media_shim:/app:ro
+      - shimdata:/data          # which video jobs were already charged
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request;urllib.request.urlopen('http://localhost:8080/healthz',timeout=5)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    networks: [frontend]         # not published; reachable by litellm, needs internet for opencode.ai
 
 networks:
   backend:
@@ -48,3 +71,4 @@ networks:
 
 volumes:
   pgdata:
+  shimdata:

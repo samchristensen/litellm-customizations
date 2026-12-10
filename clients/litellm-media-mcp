@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+"""
+litellm-media-mcp: MCP server giving any agent image and video generation through the LiteLLM gateway.
+
+Tools: generate_image, generate_video, get_video_job, list_media_models. Files are saved on this machine.
+
+  litellm-media-mcp                       stdio transport (Claude Code, Codex, pi, Cursor, Claude Desktop, ...)
+  litellm-media-mcp --http 127.0.0.1:8765 Streamable HTTP transport at /mcp (Shelley)
+  litellm-media-mcp --check               print config and test the key against the gateway
+
+Config
+  key      $LITELLM_API_KEY, else the first line of ~/.config/litellm-media/api_key
+  models   ~/.config/litellm-media/models.json (managed by chezmoi, regenerated daily from the gateway)
+  gateway  $LITELLM_BASE_URL, else ~/.config/litellm-media/base_url (per machine), else "gateway" in models.json
+  outdir   $LITELLM_MEDIA_DIR for relative paths, else the working directory (stdio) / ~/generated-media (http)
+
+Images go through LiteLLM's /v1/images/{generations,edits}; videos through the gateway's video routes
+(/opencode/<route>/...videos), which bill the same LiteLLM key. Source of truth: ~/litellm/clients/ on the
+gateway host (trout-ocarina); synced into the chezmoi dotfiles repo by sync_dotfiles.sh. Python 3.9+, stdlib only.
+"""
+from __future__ import annotations
+
+import base64
+import http.server
+import json
+import mimetypes
+import os
+import pathlib
+import sys
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import uuid
+
+SERVER_NAME, SERVER_VERSION = "litellm-media", "1.0.0"
+PROTOCOLS = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+CONFIG_DIR = pathlib.Path(os.environ.get("LITELLM_MEDIA_CONFIG", "~/.config/litellm-media")).expanduser()
+HTTP_MODE = False
+POLL_SECONDS = 5
+
+FALLBACK_MODELS = {  # used only if models.json is missing
+    "gateway": "https://llm.tail0288b2.ts.net", "key_env": "LITELLM_API_KEY",
+    "default_image": "gemini-nano-banana-3", "default_video": "veo-3.1-fast",
+    "image": [{"id": "gemini-nano-banana-3", "description": "", "price": ""}],
+    "video": [{"id": "veo-3.1-fast", "route": "openrouter", "gateway_path": "/opencode/openrouter/api/v1", "price": ""}],
+}
+
+
+class ToolError(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- config
+
+def load_models() -> dict:
+    p = CONFIG_DIR / "models.json"
+    try:
+        return json.loads(p.read_text())
+    except (OSError, ValueError):
+        return FALLBACK_MODELS
+
+
+def gateway(models: dict) -> str:
+    local = ""
+    try:  # per-machine override, not managed by chezmoi (e.g. http://127.0.0.1:4000 on the gateway host)
+        local = (CONFIG_DIR / "base_url").read_text().strip()
+    except OSError:
+        pass
+    url = os.environ.get("LITELLM_BASE_URL") or local or models.get("gateway") or FALLBACK_MODELS["gateway"]
+    return url.rstrip("/").removesuffix("/v1")
+
+
+def api_key(models: dict) -> str:
+    key = os.environ.get(models.get("key_env") or "LITELLM_API_KEY", "").strip()
+    if not key:
+        try:
+            key = (CONFIG_DIR / "api_key").read_text().splitlines()[0].strip()
+        except (OSError, IndexError):
+            key = ""
+    if not key:
+        raise ToolError("No LiteLLM key: set LITELLM_API_KEY, or put the key in ~/.config/litellm-media/api_key (chmod 600).")
+    return key
+
+
+def out_path(path: str | None, stem: str, ext: str) -> pathlib.Path:
+    """Resolve where to save; the real format decides the extension, like OpenCode's tools."""
+    base = pathlib.Path(os.environ.get("LITELLM_MEDIA_DIR") or ("~/generated-media" if HTTP_MODE else ".")).expanduser()
+    if path:
+        p = pathlib.Path(path).expanduser()
+        p = p if p.is_absolute() else base / p
+        if p.suffix.lower() != ext:
+            p = p.with_suffix(ext) if p.suffix.lower() in (".png", ".jpg", ".jpeg", ".webp", ".gif", ".mp4", ".mov", ".webm", "") else p.with_name(p.name + ext)
+    else:
+        p = base / "generated" / f"{stem}-{time.strftime('%Y%m%d-%H%M%S')}{ext}"
+    p = p.resolve()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    if p.exists():  # never overwrite: add a counter
+        n = 2
+        while p.with_name(f"{p.stem}-{n}{p.suffix}").exists():
+            n += 1
+        p = p.with_name(f"{p.stem}-{n}{p.suffix}")
+    return p
+
+
+def sniff_ext(data: bytes, default: str) -> str:
+    if data[:8] == b"\x89PNG\r\n\x1a\n": return ".png"
+    if data[:3] == b"\xff\xd8\xff": return ".jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP": return ".webp"
+    if data[:6] in (b"GIF87a", b"GIF89a"): return ".gif"
+    if data[4:8] == b"ftyp": return ".mov" if data[8:10] == b"qt" else ".mp4"
+    if data[:4] == b"\x1a\x45\xdf\xa3": return ".webm"
+    return default
+
+
+# ---------------------------------------------------------------- HTTP helpers
+
+def request(method: str, url: str, key: str | None, body: bytes | None = None, ctype: str | None = None,
+            timeout: int = 300) -> tuple[int, dict, bytes]:
+    headers = {"User-Agent": f"{SERVER_NAME}/{SERVER_VERSION}"}
+    if key: headers["Authorization"] = f"Bearer {key}"
+    if ctype: headers["Content-Type"] = ctype
+    req = urllib.request.Request(url, data=body, method=method, headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return r.status, {k.lower(): v for k, v in r.headers.items()}, r.read()
+    except urllib.error.HTTPError as e:
+        raw = e.read()
+        try:
+            msg = json.loads(raw)
+            msg = (msg.get("error") or {}).get("message") if isinstance(msg.get("error"), dict) else msg.get("error") or msg.get("detail") or msg
+        except ValueError:
+            msg = raw[:500].decode(errors="replace")
+        raise ToolError(f"HTTP {e.code} from {urllib.parse.urlsplit(url).path}: {msg}")
+    except (urllib.error.URLError, OSError) as e:
+        raise ToolError(f"Cannot reach {urllib.parse.urlsplit(url).netloc}: {e}")
+
+
+def post_json(url: str, key: str, payload: dict, timeout: int = 300) -> tuple[dict, dict]:
+    _, h, raw = request("POST", url, key, json.dumps(payload).encode(), "application/json", timeout)
+    return json.loads(raw), h
+
+
+def download(url: str, key: str, gw: str) -> bytes:
+    same_origin = urllib.parse.urlsplit(url).netloc == urllib.parse.urlsplit(gw).netloc
+    return request("GET", url, key if same_origin else None)[2]  # only send the key back to the gateway
+
+
+def as_url(ref: str) -> str:
+    """http(s) URL as is; a local file becomes a data: URL."""
+    if ref.startswith(("http://", "https://", "data:")):
+        return ref
+    p = pathlib.Path(ref).expanduser()
+    if not p.is_file():
+        raise ToolError(f"Image not found: {ref}")
+    mime = mimetypes.guess_type(p.name)[0] or "image/png"
+    return f"data:{mime};base64,{base64.b64encode(p.read_bytes()).decode()}"
+
+
+def multipart(fields: dict, files: list[tuple[str, str, bytes, str]]) -> tuple[bytes, str]:
+    boundary = uuid.uuid4().hex
+    out = bytearray()
+    for k, v in fields.items():
+        out += f'--{boundary}\r\nContent-Disposition: form-data; name="{k}"\r\n\r\n{v}\r\n'.encode()
+    for field, name, data, mime in files:
+        out += f'--{boundary}\r\nContent-Disposition: form-data; name="{field}"; filename="{name}"\r\nContent-Type: {mime}\r\n\r\n'.encode()
+        out += data + b"\r\n"
+    out += f"--{boundary}--\r\n".encode()
+    return bytes(out), f"multipart/form-data; boundary={boundary}"
+
+
+def cost_note(h: dict) -> str:
+    c = h.get("x-litellm-response-cost")
+    try:
+        return f" Cost: ${float(c):.4f}." if c not in (None, "") else ""
+    except ValueError:
+        return ""
+
+
+# ---------------------------------------------------------------- tools
+
+def tool_list_media_models(args: dict) -> str:
+    m = load_models()
+    lines = [f"Gateway: {gateway(m)}", f"Default image model: {m.get('default_image')}", f"Default video model: {m.get('default_video')}", "", "Image models:"]
+    lines += [f"- {x['id']}: {x.get('price', '')}. {x.get('description', '')}".rstrip() for x in m.get("image", [])]
+    lines += ["", "Video models:"]
+    lines += [f"- {x['id']}: {x.get('price', '')}. {x.get('description', '')}".rstrip() for x in m.get("video", [])]
+    return "\n".join(lines)
+
+
+def tool_generate_image(args: dict) -> str:
+    m = load_models(); gw = gateway(m); key = api_key(m)
+    prompt = (args.get("prompt") or "").strip()
+    if not prompt: raise ToolError("prompt is required")
+    model = args.get("model") or m.get("default_image")
+    refs = args.get("images") or []
+    params = {k: args[k] for k in ("size", "quality", "background") if args.get(k)}
+    if refs:  # edit / reference images
+        files = []
+        for i, ref in enumerate(refs):
+            if ref.startswith(("http://", "https://")):
+                data = request("GET", ref, None)[2]; name = f"ref{i}{sniff_ext(data, '.png')}"
+            else:
+                p = pathlib.Path(ref).expanduser()
+                if not p.is_file(): raise ToolError(f"Image not found: {ref}")
+                data, name = p.read_bytes(), p.name
+            files.append(("image[]" if len(refs) > 1 else "image", name, data, mimetypes.guess_type(name)[0] or "image/png"))
+        body, ctype = multipart({"model": model, "prompt": prompt, **params}, files)
+        _, h, raw = request("POST", f"{gw}/v1/images/edits", key, body, ctype)
+        resp = json.loads(raw)
+    else:
+        resp, h = post_json(f"{gw}/v1/images/generations", key, {"model": model, "prompt": prompt, "n": 1, **params})
+    item = (resp.get("data") or [{}])[0]
+    if item.get("b64_json"):
+        data = base64.b64decode(item["b64_json"])
+    elif item.get("url"):
+        data = download(item["url"], key, gw)
+    else:
+        raise ToolError(f"{model} returned no image: {json.dumps(resp)[:300]}")
+    p = out_path(args.get("path"), "image", sniff_ext(data, ".png"))
+    p.write_bytes(data)
+    return f"Saved image: {p} ({model}, {len(data) // 1024} KB).{cost_note(h)}"
+
+
+def video_model(m: dict, model: str | None) -> dict:
+    model = model or m.get("default_video")
+    for v in m.get("video", []):
+        if v["id"] == model:
+            return v
+    raise ToolError(f"Unknown video model {model!r}. Available: {', '.join(v['id'] for v in m.get('video', []))}")
+
+
+def video_status(v: dict, gw: str, key: str, job: str) -> tuple[str, dict]:
+    url = f"{gw}{v['gateway_path']}/videos/{urllib.parse.quote(job, safe='')}"
+    _, _, raw = request("GET", url, key)
+    body = json.loads(raw)
+    s = str(body.get("status", "")).lower()
+    state = {"done": "completed", "completed": "completed", "failed": "failed", "expired": "expired",
+             "cancelled": "cancelled"}.get(s, "running")
+    return state, body
+
+
+def finish_video(v: dict, gw: str, key: str, job: str, body: dict, path: str | None) -> str:
+    urls = [body.get("video", {}).get("url")] if v["route"] == "xai" else (body.get("unsigned_urls") or [])
+    urls = [u for u in urls if u]
+    if not urls:
+        raise ToolError(f"{v['id']} job {job} finished without a video URL (possibly withheld by moderation).")
+    data = download(urls[0], key, gw)
+    p = out_path(path, "video", sniff_ext(data, ".mp4"))
+    p.write_bytes(data)
+    usage = body.get("usage") or {}
+    cost = (usage.get("opencode") or {}).get("list_cost", usage.get("cost"))
+    return f"Saved video: {p} ({v['id']}, {len(data) // 1024} KB)." + (f" Cost: ${cost}." if cost is not None else "")
+
+
+def wait_video(v: dict, gw: str, key: str, job: str, path: str | None, wait: float) -> str:
+    deadline = time.time() + max(0.0, wait)
+    while True:
+        state, body = video_status(v, gw, key, job)
+        if state == "completed":
+            return finish_video(v, gw, key, job, body, path)
+        if state != "running":
+            err = body.get("error")
+            err = err.get("message") if isinstance(err, dict) else err
+            raise ToolError(f"{v['id']} job {job} {state}" + (f": {err}" if err else ""))
+        if time.time() >= deadline:
+            return (f"Video job still running: job_id={job} model={v['id']}. Call get_video_job with this job_id "
+                    f"and model (and the same path) to wait for it and save the file.")
+        time.sleep(POLL_SECONDS)
+
+
+def tool_generate_video(args: dict) -> str:
+    m = load_models(); gw = gateway(m); key = api_key(m)
+    prompt = (args.get("prompt") or "").strip()
+    if not prompt: raise ToolError("prompt is required")
+    v = video_model(m, args.get("model"))
+    payload = {"model": v["id"], "prompt": prompt}
+    for k in ("duration", "aspect_ratio", "resolution", "generate_audio"):
+        if args.get(k) not in (None, ""): payload[k] = args[k]
+    if v["route"] == "openrouter" and isinstance(payload.get("resolution"), str) and payload["resolution"].lower().endswith("k"):
+        payload["resolution"] = payload["resolution"].upper()
+    if args.get("start_image"):
+        url = as_url(args["start_image"])
+        if v["route"] == "xai":
+            payload["image"] = {"url": url}
+        else:
+            payload["frame_images"] = [{"type": "image_url", "image_url": {"url": url}, "frame_type": "first_frame"}]
+    create = "/videos/generations" if v["route"] == "xai" else "/videos"
+    resp, _ = post_json(f"{gw}{v['gateway_path']}{create}", key, payload)
+    job = resp.get("request_id") or resp.get("id")
+    if not job:
+        raise ToolError(f"{v['id']} did not start a job: {json.dumps(resp)[:300]}")
+    return wait_video(v, gw, key, job, args.get("path"), float(args.get("wait_seconds", 100)))
+
+
+def tool_get_video_job(args: dict) -> str:
+    m = load_models(); gw = gateway(m); key = api_key(m)
+    if not args.get("job_id"): raise ToolError("job_id is required")
+    v = video_model(m, args.get("model"))
+    return wait_video(v, gw, key, args["job_id"], args.get("path"), float(args.get("wait_seconds", 100)))
+
+
+PATH_DOC = ("Where to save the file (absolute, or relative to the working directory). The extension follows the real "
+            "format. Default: ./generated/<kind>-<timestamp>.<ext>. Existing files are never overwritten.")
+WAIT_DOC = "How long to wait for the video before returning a job_id to resume with get_video_job (default 100)."
+
+
+def tools() -> list[dict]:
+    m = load_models()
+    images = [x["id"] for x in m.get("image", [])]
+    videos = [x["id"] for x in m.get("video", [])]
+    return [
+        {"name": "generate_image",
+         "description": ("Generate a raster image (PNG/JPEG/WebP) with an image model, or edit images you pass in, and save it to a file. "
+                         "Use this for logos, icons, illustrations, photos, mockups and other visuals instead of drawing them as SVG or code; "
+                         "convert or vectorize the result afterwards if a vector format is needed. Only call it when the user asks for an image. "
+                         f"Default model: {m.get('default_image')}. Each call makes one image and is billed to the user's LiteLLM key."),
+         "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False, "properties": {
+             "prompt": {"type": "string", "description": "What to create, or for edits what to change. Be specific about subject, style, composition, colors and any text that should appear."},
+             "path": {"type": "string", "description": PATH_DOC},
+             "images": {"type": "array", "items": {"type": "string"}, "maxItems": 8,
+                        "description": "Images to edit or use as references (local paths or http(s) URLs)."},
+             "model": {"type": "string", "enum": images, "description": "Only set if the user asks for a specific model. See list_media_models for prices."},
+             "size": {"type": "string", "description": "Optional size such as 1024x1024 or 1536x1024 (support varies by model)."},
+             "quality": {"type": "string", "description": "Optional quality hint, e.g. low, medium, high (support varies by model)."},
+             "background": {"type": "string", "description": "Optional, e.g. 'transparent' for models that support it."}}}},
+        {"name": "generate_video",
+         "description": ("Generate a short video (MP4) from a prompt, optionally starting from an image, and save it to a file. "
+                         "Only call it when the user asks for a video: video is billed per second and costs much more than images. "
+                         f"Waits for the result (usually 30 s to a few minutes). Default model: {m.get('default_video')}."),
+         "inputSchema": {"type": "object", "required": ["prompt"], "additionalProperties": False, "properties": {
+             "prompt": {"type": "string", "description": "What happens: subject, action, camera movement, style, and any dialogue or sound."},
+             "path": {"type": "string", "description": PATH_DOC},
+             "model": {"type": "string", "enum": videos, "description": "Only set if the user asks for a specific model. See list_media_models for prices."},
+             "duration": {"type": "integer", "minimum": 1, "description": "Length in seconds (allowed values vary by model; omit for the model default)."},
+             "aspect_ratio": {"type": "string", "description": "e.g. 16:9, 9:16, 1:1."},
+             "resolution": {"type": "string", "description": "e.g. 480p, 720p, 1080p, 4K (higher costs more)."},
+             "generate_audio": {"type": "boolean", "description": "Generate sound where the model supports it."},
+             "start_image": {"type": "string", "description": "Image the video starts on (local path or http(s) URL)."},
+             "wait_seconds": {"type": "number", "minimum": 0, "description": WAIT_DOC}}}},
+        {"name": "get_video_job",
+         "description": "Wait for a video job that generate_video returned unfinished, then save it.",
+         "inputSchema": {"type": "object", "required": ["job_id", "model"], "additionalProperties": False, "properties": {
+             "job_id": {"type": "string"}, "model": {"type": "string", "enum": videos},
+             "path": {"type": "string", "description": PATH_DOC},
+             "wait_seconds": {"type": "number", "minimum": 0, "description": WAIT_DOC}}}},
+        {"name": "list_media_models",
+         "description": "List the image and video models available through the gateway, with prices and defaults.",
+         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False}},
+    ]
+
+
+TOOLS = {"generate_image": tool_generate_image, "generate_video": tool_generate_video,
+         "get_video_job": tool_get_video_job, "list_media_models": tool_list_media_models}
+READ_ONLY = {"list_media_models"}
+
+
+# ---------------------------------------------------------------- MCP (JSON-RPC)
+
+def handle(msg: dict) -> dict | None:
+    """One JSON-RPC message -> response (None for notifications)."""
+    mid, method, params = msg.get("id"), msg.get("method"), msg.get("params") or {}
+    if mid is None:
+        return None  # notifications (initialized, cancelled, ...)
+
+    def ok(result): return {"jsonrpc": "2.0", "id": mid, "result": result}
+
+    if method == "initialize":
+        asked = params.get("protocolVersion")
+        return ok({"protocolVersion": asked if asked in PROTOCOLS else PROTOCOLS[0],
+                   "capabilities": {"tools": {"listChanged": False}},
+                   "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION},
+                   "instructions": ("Image and video generation through the user's LiteLLM gateway. When the user asks for "
+                                    "a logo, icon, illustration, photo or other visual, use generate_image rather than "
+                                    "writing SVG or drawing code. Files are saved locally; report the saved path.")})
+    if method == "ping":
+        return ok({})
+    if method == "tools/list":
+        out = []
+        for t in tools():
+            ro = t["name"] in READ_ONLY
+            out.append({**t, "annotations": {"readOnlyHint": ro, "destructiveHint": False, "openWorldHint": not ro}})
+        return ok({"tools": out})
+    if method == "tools/call":
+        fn = TOOLS.get(params.get("name"))
+        if fn is None:
+            return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32602, "message": f"Unknown tool: {params.get('name')}"}}
+        try:
+            text, err = fn(params.get("arguments") or {}), False
+        except ToolError as e:
+            text, err = str(e), True
+        except Exception as e:  # never kill the server on a tool bug
+            text, err = f"{type(e).__name__}: {e}", True
+        return ok({"content": [{"type": "text", "text": text}], "isError": err})
+    return {"jsonrpc": "2.0", "id": mid, "error": {"code": -32601, "message": f"Method not found: {method}"}}
+
+
+def serve_stdio() -> None:
+    lock = threading.Lock()
+
+    def respond(msg):
+        resp = handle(msg)
+        if resp is not None:
+            with lock:
+                sys.stdout.write(json.dumps(resp) + "\n"); sys.stdout.flush()
+
+    for line in sys.stdin:
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except ValueError:
+            with lock:
+                sys.stdout.write(json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}) + "\n"); sys.stdout.flush()
+            continue
+        for m in (msg if isinstance(msg, list) else [msg]):
+            # tool calls can take minutes: run them off the read loop so pings and other calls still get answers
+            threading.Thread(target=respond, args=(m,), daemon=True).start() if m.get("method") == "tools/call" else respond(m)
+
+
+class HTTPHandler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        sys.stderr.write(f"[{SERVER_NAME}] {fmt % args}\n")
+
+    def send(self, status: int, body: bytes = b"", ctype: str = "application/json", extra: dict | None = None):
+        self.send_response(status)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        for k, v in (extra or {}).items():
+            self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        if self.path == "/healthz":
+            return self.send(200, b'{"ok":true}')
+        self.send(405, b"", extra={"Allow": "POST"})  # no server-initiated stream
+
+    def do_DELETE(self):
+        self.send(200 if self.path.startswith("/mcp") else 404)
+
+    def do_POST(self):
+        if not self.path.startswith("/mcp"):
+            return self.send(404, b'{"error":"not found"}')
+        origin = self.headers.get("Origin")
+        if origin and urllib.parse.urlsplit(origin).hostname not in ("localhost", "127.0.0.1", "::1"):
+            return self.send(403, b'{"error":"origin not allowed"}')  # DNS-rebinding guard
+        try:
+            msg = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)))
+        except ValueError:
+            return self.send(400, json.dumps({"jsonrpc": "2.0", "id": None, "error": {"code": -32700, "message": "Parse error"}}).encode())
+        msgs = msg if isinstance(msg, list) else [msg]
+        out = [r for r in (handle(m) for m in msgs) if r is not None]
+        extra = {"Mcp-Session-Id": uuid.uuid4().hex} if any(m.get("method") == "initialize" for m in msgs) else {}
+        if not out:
+            return self.send(202, b"", extra=extra)
+        self.send(200, json.dumps(out if isinstance(msg, list) else out[0]).encode(), extra=extra)
+
+
+def serve_http(addr: str) -> None:
+    global HTTP_MODE
+    HTTP_MODE = True
+    host, _, port = addr.rpartition(":")
+    server = http.server.ThreadingHTTPServer((host or "127.0.0.1", int(port)), HTTPHandler)
+    sys.stderr.write(f"[{SERVER_NAME}] Streamable HTTP on http://{host or '127.0.0.1'}:{port}/mcp\n")
+    server.serve_forever()
+
+
+def check() -> int:
+    m = load_models()
+    print(f"models.json: {CONFIG_DIR / 'models.json'} ({'found' if (CONFIG_DIR / 'models.json').exists() else 'MISSING, using fallback'})")
+    print(f"gateway:     {gateway(m)}")
+    print(f"defaults:    image={m.get('default_image')} video={m.get('default_video')}")
+    print(f"models:      {len(m.get('image', []))} image, {len(m.get('video', []))} video")
+    try:
+        key = api_key(m)
+        _, _, raw = request("GET", f"{gateway(m)}/v1/models", key, timeout=20)
+        ids = {x["id"] for x in json.loads(raw).get("data", [])}
+        missing = [x["id"] for x in m.get("image", []) if x["id"] not in ids]
+        print(f"key:         ok ({len(ids)} models visible)" + (f"; image models not allowed for this key: {missing}" if missing else ""))
+        return 0
+    except ToolError as e:
+        print(f"key:         {e}")
+        return 1
+
+
+def main() -> None:
+    args = sys.argv[1:]
+    if args[:1] == ["--http"] and len(args) > 1:
+        serve_http(args[1])
+    elif args[:1] == ["--check"]:
+        sys.exit(check())
+    elif args[:1] in (["-h"], ["--help"]):
+        print(__doc__)
+    else:
+        serve_stdio()
+
+
+if __name__ == "__main__":
+    main()

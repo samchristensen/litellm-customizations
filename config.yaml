@@ -15,6 +15,19 @@ general_settings:
   disable_env_credential_login: true   # only per-user accounts can log into the UI
   maximum_spend_logs_retention_period: "90d"   # prune request logs older than this
   maximum_spend_logs_retention_interval: "1d"
+  # Video generation: OpenCode's native video APIs behind LiteLLM keys (budgets enforced, spend
+  # recorded from the cost media-shim reports). Only the /videos paths are exposed. See media_shim/shim.py.
+  pass_through_endpoints:
+    - path: /opencode/xai/v1/videos
+      target: http://media-shim:8080/xai/v1/videos
+      include_subpath: true
+      auth: true
+      methods: [GET, POST]
+    - path: /opencode/openrouter/api/v1/videos
+      target: http://media-shim:8080/openrouter/api/v1/videos
+      include_subpath: true
+      auth: true
+      methods: [GET, POST]
 
 litellm_settings:
   # OpenCode decision models (jev-*, *-decision) as chat models; see custom/opencode_decision.py
@@ -22,3 +35,5 @@ litellm_settings:
     - provider: opencode_decision
       custom_handler: custom.opencode_decision.handler
   drop_params: true
+  # Drop nulls from image responses; strict clients (OpenCode generate_image) reject them. See custom/strip_image_nulls.py
+  callbacks: ["custom.strip_image_nulls.handler"]

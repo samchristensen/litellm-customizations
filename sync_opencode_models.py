@@ -6,7 +6,11 @@ Uses OpenCode's own prices so LiteLLM budgets/spend match what OpenCode bills
 Free models are skipped: OpenCode only serves them to the OpenCode client.
 Decision models (System One API) are served by the custom provider in custom/opencode_decision.py.
 
-Usage: python3 sync_opencode_models.py && docker compose restart litellm
+Also writes opencode_media.json (2nd arg): the image models LiteLLM serves and the video models reachable
+through the gateway's video pass-through routes (media_shim/), with prices, for gen_opencode_client.py
+(OpenCode generate_image/generate_video) and the litellm-media MCP server.
+
+Usage: python3 sync_opencode_models.py [models.yaml] [media.json] && docker compose restart litellm
 """
 import json, sys, urllib.request
 
@@ -14,6 +18,13 @@ CATALOG = "https://opencode.ai/inference/openai/v1/models"
 BASE = "https://opencode.ai/inference"
 KEY = "os.environ/OPENCODE_API_KEY"
 OUT = sys.argv[1] if len(sys.argv) > 1 else "models_opencode.yaml"
+OUT_MEDIA = sys.argv[2] if len(sys.argv) > 2 else "opencode_media.json"
+# OpenCode video API base -> gateway route (config.yaml pass_through_endpoints) and OpenCode client package
+VIDEO_ROUTES = {
+    "/xai/v1": {"route": "xai", "gateway_path": "/opencode/xai/v1", "package": "@opencode/ai/providers/xai/videos"},
+    "/openrouter/api/v1": {"route": "openrouter", "gateway_path": "/opencode/openrouter/api/v1",
+                           "package": "@opencode/ai/providers/openrouter/videos"},
+}
 M = 1_000_000
 
 def price(node, *path):
@@ -94,6 +105,39 @@ def entry(m):
     info = {k: v for k, v in info.items() if v is not None}
     return {"model_name": mid, "litellm_params": lp, "model_info": info}
 
+def money(x):
+    return f"${x:g}"
+
+def price_note(cost, kind):
+    """Human summary of an OpenCode price entry, e.g. '$0.10/s (1080p $0.12/s, 4K $0.3/s)'."""
+    out = (cost or {}).get(kind, {}).get("output", {})
+    p, unit = out.get("price"), out.get("unit")
+    if not isinstance(p, (int, float)):
+        return ""
+    per = {"second": "/s", "image": "/image", "minute": "/min"}.get(unit, "/M output tokens")
+    extra = []
+    for o in out.get("overrides", []):
+        w = o.get("when", {})
+        if len(w) == 1 and isinstance(next(iter(w.values())), dict) and "equals" in next(iter(w.values())):
+            key, val = next(iter(w.items()))
+            label = key.replace("_", " ") if isinstance(val["equals"], bool) else val["equals"]
+            extra.append(f"{label} {money(o['price'])}{per}")
+    return money(p) + per + (f" ({', '.join(extra)})" if extra else "")
+
+def media_entry(m, served):
+    """Image models LiteLLM serves, and video models with a gateway route; None otherwise."""
+    t, api = m["type"], m.get("api", {})
+    info = {"id": m["id"], "description": (m.get("description") or "")[:300],
+            "input": m.get("modalities", {}).get("input", []), "output": m.get("modalities", {}).get("output", [])}
+    if t == "image" and m["id"] in served:
+        return "image", {**info, "price": price_note(m.get("cost"), "image")}
+    if t == "video":
+        base = (api.get("videos") or {}).get("base_url", "")
+        for suffix, r in VIDEO_ROUTES.items():
+            if base.endswith(suffix):
+                return "video", {**info, **r, "price": price_note(m.get("cost"), "video")}
+    return None
+
 def main():
     req = urllib.request.Request(CATALOG, headers={"User-Agent": "litellm-sync"})
     data = json.load(urllib.request.urlopen(req, timeout=30))["data"]
@@ -107,6 +151,14 @@ def main():
         for e in out:  # JSON is valid YAML; one model per line keeps diffs readable
             f.write("  - " + json.dumps(e) + "\n")
     print(f"wrote {len(out)} models to {OUT}; skipped {len(skipped)}: {', '.join(skipped)}", file=sys.stderr)
+    served = {e["model_name"] for e in out}
+    media = {"image": [], "video": []}
+    for m in sorted(data, key=lambda m: m["id"]):
+        r = None if is_free(m) else media_entry(m, served)
+        if r: media[r[0]].append(r[1])
+    with open(OUT_MEDIA, "w") as f:
+        json.dump(media, f, indent=1); f.write("\n")
+    print(f"wrote {len(media['image'])} image + {len(media['video'])} video models to {OUT_MEDIA}", file=sys.stderr)
 
 if __name__ == "__main__":
     main()
