@@ -1228,11 +1228,102 @@
       }
     }
   },
+  "providers": {
+    "litellm-media": {
+      "name": "LiteLLM images",
+      "env": [
+        "LITELLM_API_KEY"
+      ],
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "https://llm.tail0288b2.ts.net/v1"
+      },
+      "models": {
+        "gemini-nano-banana-2.1": {
+          "name": "gemini-nano-banana-2.1",
+          "type": "image",
+          "package": "@opencode/ai/providers/openai-compatible/images"
+        },
+        "gemini-nano-banana-3": {
+          "name": "gemini-nano-banana-3",
+          "type": "image",
+          "package": "@opencode/ai/providers/openai-compatible/images"
+        },
+        "gpt-image-2.5-sunburst": {
+          "name": "gpt-image-2.5-sunburst",
+          "type": "image",
+          "package": "@opencode/ai/providers/openai-compatible/images"
+        },
+        "grok-imagine-image-2.0": {
+          "name": "grok-imagine-image-2.0",
+          "type": "image",
+          "package": "@opencode/ai/providers/openai-compatible/images"
+        }
+      }
+    },
+    "litellm-xai": {
+      "name": "LiteLLM video (xAI)",
+      "env": [
+        "LITELLM_API_KEY"
+      ],
+      "package": "@opencode/ai/providers/xai",
+      "settings": {
+        "baseURL": "https://llm.tail0288b2.ts.net/opencode/xai/v1"
+      },
+      "models": {
+        "grok-imagine-video-1.5": {
+          "name": "grok-imagine-video-1.5",
+          "type": "video",
+          "package": "@opencode/ai/providers/xai/videos"
+        },
+        "grok-imagine-video-1.5-lite": {
+          "name": "grok-imagine-video-1.5-lite",
+          "type": "video",
+          "package": "@opencode/ai/providers/xai/videos"
+        }
+      }
+    },
+    "litellm-openrouter": {
+      "name": "LiteLLM video (OpenRouter)",
+      "env": [
+        "LITELLM_API_KEY"
+      ],
+      "package": "@opencode/ai/providers/openrouter",
+      "settings": {
+        "baseURL": "https://llm.tail0288b2.ts.net/opencode/openrouter/api/v1"
+      },
+      "models": {
+        "seedance-2.5": {
+          "name": "seedance-2.5",
+          "type": "video",
+          "package": "@opencode/ai/providers/openrouter/videos"
+        },
+        "seedance-2.5-flash": {
+          "name": "seedance-2.5-flash",
+          "type": "video",
+          "package": "@opencode/ai/providers/openrouter/videos"
+        },
+        "veo-3.1": {
+          "name": "veo-3.1",
+          "type": "video",
+          "package": "@opencode/ai/providers/openrouter/videos"
+        },
+        "veo-3.1-fast": {
+          "name": "veo-3.1-fast",
+          "type": "video",
+          "package": "@opencode/ai/providers/openrouter/videos"
+        }
+      }
+    }
+  },
   "model": "litellm/claude-sonnet-5-5",
   "small_model": "litellm/gpt-6-luna",
   "experimental": {
     "image_generate": {
-      "model": "litellm/gpt-image-2.5-sunburst"
+      "model": "litellm-media/gemini-nano-banana-3"
+    },
+    "video_generate": {
+      "model": "litellm-openrouter/veo-3.1-fast"
     }
   }
 }

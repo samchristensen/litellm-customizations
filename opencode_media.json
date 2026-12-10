@@ -1,0 +1,214 @@
+{
+ "image": [
+  {
+   "id": "gemini-nano-banana-2.1",
+   "description": "Image model for prompt-driven generation, multi-turn editing, and visual design workflows",
+   "input": [
+    "text",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "video/mp4",
+    "video/mpeg",
+    "video/mov",
+    "video/avi",
+    "video/x-flv",
+    "video/mpg",
+    "video/webm",
+    "video/wmv",
+    "video/3gpp",
+    "application/pdf"
+   ],
+   "output": [
+    "text",
+    "image/png",
+    "image/jpeg"
+   ],
+   "price": "$30/M output tokens"
+  },
+  {
+   "id": "gemini-nano-banana-3",
+   "description": "Image model for generation and editing with native transparency, layer decomposition, object segmentation, and up to 8K output",
+   "input": [
+    "text",
+    "image/png",
+    "image/jpeg",
+    "image/webp",
+    "image/heic",
+    "image/heif",
+    "video/mp4",
+    "video/mpeg",
+    "video/mov",
+    "video/avi",
+    "video/x-flv",
+    "video/mpg",
+    "video/webm",
+    "video/wmv",
+    "video/3gpp"
+   ],
+   "output": [
+    "text",
+    "image/png",
+    "image/jpeg",
+    "image/svg+xml"
+   ],
+   "price": "$30/M output tokens"
+  },
+  {
+   "id": "gpt-image-2.5-sunburst",
+   "description": "Image model for prompt-driven generation, editing, and visual design workflows",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png",
+    "image/webp"
+   ],
+   "output": [
+    "image/png",
+    "image/jpeg",
+    "image/webp"
+   ],
+   "price": "$1/image"
+  },
+  {
+   "id": "grok-imagine-image-2.0",
+   "description": "Image model for prompt-driven generation, editing, and visual design workflows",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png",
+    "image/webp"
+   ],
+   "output": [
+    "image/jpeg",
+    "image/png"
+   ],
+   "price": "$0.04/image"
+  }
+ ],
+ "video": [
+  {
+   "id": "grok-imagine-video-1.5",
+   "description": "Video model for text-to-video, image-to-video, and reference-to-video generation with optional voice references",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "audio"
+   ],
+   "output": [
+    "video/mp4"
+   ],
+   "route": "xai",
+   "gateway_path": "/opencode/xai/v1",
+   "package": "@opencode/ai/providers/xai/videos",
+   "price": "$0.08/s (720p $0.14/s, 1080p $0.25/s)"
+  },
+  {
+   "id": "grok-imagine-video-1.5-lite",
+   "description": "Cost-efficient video model for text-to-video and image-to-video generation",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png",
+    "image/webp"
+   ],
+   "output": [
+    "video/mp4"
+   ],
+   "route": "xai",
+   "gateway_path": "/opencode/xai/v1",
+   "package": "@opencode/ai/providers/xai/videos",
+   "price": "$0.02/s (720p $0.03/s, 1080p $0.14/s)"
+  },
+  {
+   "id": "seedance-2.5",
+   "description": "ByteDance multimodal audio-video model with up to 30-second single-pass generation, multi-round extension, reference inputs and timestamp-level editing.",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+    "video/mp4",
+    "video/quicktime",
+    "audio/wav",
+    "audio/mpeg"
+   ],
+   "output": [
+    "video/mp4",
+    "audio"
+   ],
+   "route": "openrouter",
+   "gateway_path": "/opencode/openrouter/api/v1",
+   "package": "@opencode/ai/providers/openrouter/videos",
+   "price": "$10.7/M output tokens (1080p $11.7/M output tokens, input video $6.4/M output tokens)"
+  },
+  {
+   "id": "seedance-2.5-flash",
+   "description": "Faster, lower-cost Seedance 2.5 variant for up to 30-second video generation, editing and extension from text, image, video and audio references.",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png",
+    "image/webp",
+    "image/bmp",
+    "image/tiff",
+    "image/gif",
+    "image/heic",
+    "image/heif",
+    "video/mp4",
+    "video/quicktime",
+    "audio/wav",
+    "audio/mpeg"
+   ],
+   "output": [
+    "video/mp4",
+    "audio"
+   ],
+   "route": "openrouter",
+   "gateway_path": "/opencode/openrouter/api/v1",
+   "package": "@opencode/ai/providers/openrouter/videos",
+   "price": "$7/M output tokens (input video $4.3/M output tokens)"
+  },
+  {
+   "id": "veo-3.1",
+   "description": "Video model for prompt-guided generation, editing, and motion workflows",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png"
+   ],
+   "output": [
+    "video/mp4"
+   ],
+   "route": "openrouter",
+   "gateway_path": "/opencode/openrouter/api/v1",
+   "package": "@opencode/ai/providers/openrouter/videos",
+   "price": "$0.4/s (4K $0.6/s)"
+  },
+  {
+   "id": "veo-3.1-fast",
+   "description": "Video model for prompt-guided generation, editing, and motion workflows",
+   "input": [
+    "text",
+    "image/jpeg",
+    "image/png"
+   ],
+   "output": [
+    "video/mp4"
+   ],
+   "route": "openrouter",
+   "gateway_path": "/opencode/openrouter/api/v1",
+   "package": "@opencode/ai/providers/openrouter/videos",
+   "price": "$0.1/s (1080p $0.12/s, 4K $0.3/s)"
+  }
+ ]
+}
