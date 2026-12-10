@@ -28,7 +28,10 @@ marked `[CUSTOM]` in code/config). Upgrade with `./upgrade_litellm.sh <tag> [--c
 Repo: `samchristensen/litellm-customizations` (github.int.exe.xyz). The daily model sync and `upgrade_litellm.sh`
 commit and push automatically; `.env` and `backups/` are git-ignored.
 
-systemd: `litellm.service`, `litellm-backup.timer` (03:30 UTC), `litellm-opencode-sync.timer` (04:15 UTC).
+systemd: `litellm.service`, `litellm-backup.timer` (03:30 UTC), `litellm-opencode-sync.timer` (04:15 UTC),
+`litellm-upgrade-watch.timer` (15:00 UTC daily: new stable LiteLLM? → parity check, release notes, source diff →
+Shelley conversation tagged `litellm-upgrade` that assesses it and asks before running `upgrade_litellm.sh`;
+each tag is proposed once; test with `WATCH_PRETEND_CURRENT=v1.112.3 upgrade/watch_releases.sh --dry-run`).
 
 ## What a virtual key can reach
 | Capability | Endpoint | Models | Access |

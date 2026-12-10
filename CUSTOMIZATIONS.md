@@ -40,6 +40,10 @@ In code and config, customizations are marked `[CUSTOM]`.
 ./upgrade_litellm.sh v1.113.1 --check-only   # pull + static parity in the candidate image; changes nothing
 ./upgrade_litellm.sh v1.113.1                 # + backup, switch, live smoke test, rollback on failure, commit
 ```
+`litellm-upgrade-watch.timer` runs `upgrade/watch_releases.sh` daily: on a new stable tag it runs the parity check,
+collects release notes and a diff of the source files in the "Relies on" column, and opens a Shelley conversation
+that assesses the risk and asks before upgrading. Nothing upgrades without a yes.
+
 1. `upgrade/parity_check.py` runs **inside the candidate image** and checks the internals in the "Relies on" column
    (plus `tests/`). A failure names the customization id; fix or port it before upgrading.
 2. `upgrade/smoke_test.py` checks every customization live with two temporary keys (~$0.001; `--paid` adds one image).
