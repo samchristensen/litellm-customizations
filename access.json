@@ -1,14 +1,38 @@
 {
   "_comment": "Which keys/teams may use the gateway's pass-through routes (config.yaml pass_through_endpoints, auth: true). LiteLLM denies those routes unless metadata.allowed_passthrough_routes on the key (or its team) lists them. Apply with ./apply_access.py; checked by upgrade/smoke_test.py. Keys are matched by key_alias, teams by team_alias.",
   "route_groups": {
-    "video": ["/opencode/xai/v1/videos", "/opencode/openrouter/api/v1/videos"],
-    "decisions": ["/opencode/systemone/v1/systemone"],
-    "live_voice": ["/opencode/openai/v1/live/sessions"]
+    "video": [
+      "/opencode/xai/v1/videos",
+      "/opencode/openrouter/api/v1/videos"
+    ],
+    "decisions": [
+      "/opencode/systemone/v1/systemone"
+    ],
+    "live_voice": [
+      "/opencode/openai/v1/live/sessions"
+    ]
   },
   "keys": {
-    "Local Testing": ["video", "decisions", "live_voice"],
-    "Dovetail Linux VM": ["video", "decisions", "live_voice"],
-    "M5 Macbook Pro": ["video", "decisions", "live_voice"]
+    "Local Testing": [
+      "video",
+      "decisions",
+      "live_voice"
+    ],
+    "Dovetail Linux VM": [
+      "video",
+      "decisions",
+      "live_voice"
+    ],
+    "M5 Macbook Pro": [
+      "video",
+      "decisions",
+      "live_voice"
+    ],
+    "exe.dev Workers": [
+      "video",
+      "decisions",
+      "live_voice"
+    ]
   },
   "teams": {}
 }
