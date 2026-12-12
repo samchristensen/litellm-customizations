@@ -23,6 +23,9 @@ import json, pathlib, sys
 GATEWAY = "https://llm.tail0288b2.ts.net"
 BASE_URL = f"{GATEWAY}/v1"
 KEY_ENV = "LITELLM_API_KEY"
+# Media/decision/video providers also read the key from a file: GUI- or service-launched
+# OpenCode often lacks shell env vars (same file the litellm-media MCP server uses).
+KEY_FILE = "{file:~/.config/litellm-media/api_key}"
 # Preferred defaults for the tools, first one available wins (an agent may still pick another model).
 DEFAULT_IMAGE = ["gemini-nano-banana-3", "gemini-nano-banana-2.1", "gpt-image-2.5-sunburst", "grok-imagine-image-2.0"]
 DEFAULT_VIDEO = ["veo-3.1-fast", "grok-imagine-video-1.5", "seedance-2.5-flash"]
@@ -75,11 +78,11 @@ def media_providers(media):
                    for m in media["transcription"]}
         providers["litellm-media"] = {
             "name": "LiteLLM images + transcription", "env": [KEY_ENV], "package": "@opencode/ai/providers/openai-compatible",
-            "settings": {"baseURL": BASE_URL}, "models": models}
+            "settings": {"baseURL": BASE_URL, "apiKey": KEY_FILE}, "models": models}
     if media["decision"]:
         providers["litellm-decisions"] = {
             "name": "LiteLLM decisions", "env": [KEY_ENV], "package": "@opencode/ai/providers/opencode",
-            "settings": {"baseURL": GATEWAY + media["decision"][0]["gateway_path"]},
+            "settings": {"baseURL": GATEWAY + media["decision"][0]["gateway_path"], "apiKey": KEY_FILE},
             "models": {m["id"]: {"name": m["id"], "type": "decision", "package": m["package"]} for m in media["decision"]}}
     # Live voice (media["realtime"]) is deliberately not added: OpenCode's experimental voice mode (v2.4.6) only
     # offers live models of its built-in providers with their own credentials, not custom providers. The gateway
@@ -89,7 +92,7 @@ def media_providers(media):
         if vids:
             providers[pid] = {
                 "name": name, "env": [KEY_ENV], "package": package,
-                "settings": {"baseURL": GATEWAY + vids[0]["gateway_path"]},
+                "settings": {"baseURL": GATEWAY + vids[0]["gateway_path"], "apiKey": KEY_FILE},
                 "models": {m["id"]: {"name": m["id"], "type": "video", "package": m["package"]} for m in vids}}
     return providers
 
