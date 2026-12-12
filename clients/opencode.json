@@ -520,22 +520,6 @@
             "cache_read": 0.107
           }
         },
-        "gpt-5-nano": {
-          "name": "gpt-5-nano",
-          "tool_call": true,
-          "reasoning": true,
-          "attachment": true,
-          "temperature": true,
-          "limit": {
-            "context": 272000,
-            "output": 128000
-          },
-          "cost": {
-            "input": 0.05,
-            "output": 0.4,
-            "cache_read": 0.005
-          }
-        },
         "gpt-5.1": {
           "name": "gpt-5.1",
           "tool_call": true,
@@ -913,6 +897,23 @@
             "cache_write": 2.5
           }
         },
+        "gpt-6.3-astra": {
+          "name": "gpt-6.3-astra",
+          "tool_call": true,
+          "reasoning": true,
+          "attachment": true,
+          "temperature": true,
+          "limit": {
+            "context": 922000,
+            "output": 128000
+          },
+          "cost": {
+            "input": 8.0,
+            "output": 40.0,
+            "cache_read": 0.4,
+            "cache_write": 10.0
+          }
+        },
         "grok-4.5": {
           "name": "grok-4.5",
           "tool_call": true,
@@ -1236,7 +1237,8 @@
       ],
       "package": "@opencode/ai/providers/openai-compatible",
       "settings": {
-        "baseURL": "https://llm.tail0288b2.ts.net/v1"
+        "baseURL": "https://llm.tail0288b2.ts.net/v1",
+        "apiKey": "{file:~/.config/litellm-media/api_key}"
       },
       "models": {
         "gemini-nano-banana-2.1": {
@@ -1278,7 +1280,8 @@
       ],
       "package": "@opencode/ai/providers/opencode",
       "settings": {
-        "baseURL": "https://llm.tail0288b2.ts.net/opencode/systemone/v1"
+        "baseURL": "https://llm.tail0288b2.ts.net/opencode/systemone/v1",
+        "apiKey": "{file:~/.config/litellm-media/api_key}"
       },
       "models": {
         "gemini-decision-1": {
@@ -1310,7 +1313,8 @@
       ],
       "package": "@opencode/ai/providers/xai",
       "settings": {
-        "baseURL": "https://llm.tail0288b2.ts.net/opencode/xai/v1"
+        "baseURL": "https://llm.tail0288b2.ts.net/opencode/xai/v1",
+        "apiKey": "{file:~/.config/litellm-media/api_key}"
       },
       "models": {
         "grok-imagine-video-1.5": {
@@ -1332,7 +1336,8 @@
       ],
       "package": "@opencode/ai/providers/openrouter",
       "settings": {
-        "baseURL": "https://llm.tail0288b2.ts.net/opencode/openrouter/api/v1"
+        "baseURL": "https://llm.tail0288b2.ts.net/opencode/openrouter/api/v1",
+        "apiKey": "{file:~/.config/litellm-media/api_key}"
       },
       "models": {
         "seedance-2.5": {
